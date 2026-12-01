@@ -119,7 +119,7 @@
    ```bash
    cd ~/oreumit-agent && git diff --quiet && git diff --cached --quiet && git fetch origin refs/heads/main:refs/remotes/origin/main && git merge --ff-only origin/main
    ```
-3. 기상청 키를 저장한다. Vercel의 `KMA_API_KEY`와 같은 값이며, 받은 길이만 표시된다. `--generate`는 다시 실행하지 않는다(1단계 비밀이 바뀐다).
+3. 기상청 키를 저장한다. Vercel의 `KMA_API_KEY`와 같은 값이다. 붙여 넣은 값이 보이고 Enter를 누르면 그 줄을 지운 뒤 받은 길이만 표시한다(AWS 브라우저 SSH는 숨김 입력란에 붙여 넣기가 되지 않았다). `--generate`는 다시 실행하지 않는다(1단계 비밀이 바뀐다).
    ```bash
    sudo bash deploy/set-weather-secret.sh --kma-key
    ```

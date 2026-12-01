@@ -38,10 +38,12 @@ case "${1:-}" in
   --kma-key)
     if [[ ! -t 0 ]]; then echo '터미널에서 직접 실행해 주세요.' >&2; exit 2; fi
     key=''
-    if ! IFS= read -r -s -p '기상청 API허브 인증키 (앱 KMA_API_KEY 와 같은 값, 입력은 표시되지 않음): ' key; then
+    # 보이는 입력 — AWS 브라우저 SSH 는 숨김 입력란에 붙여 넣기가 되지 않았다(받은 길이 0자, 2026-12-01).
+    #   저장 뒤 입력한 줄을 화면에서 지운다. 값은 명령 기록(history)에 남지 않는다
+    if ! IFS= read -r -p '기상청 API허브 인증키 (앱 KMA_API_KEY 와 같은 값, 붙여 넣고 Enter): ' key; then
       echo >&2; echo '입력을 받지 못했습니다(취소·입력 끝). 다시 실행해 붙여 넣은 뒤 Enter 를 누르세요.' >&2; exit 2
     fi
-    echo >&2
+    printf '\033[1A\033[2K' >&2  # 키가 보이던 줄을 지운다
     key="${key//[[:space:]]/}"
     if (( ${#key} < 16 )) || [[ ! "$key" =~ ^[A-Za-z0-9_-]+$ ]]; then
       echo "받은 값이 인증키 형식이 아닙니다 (길이 ${#key}자). 영문·숫자·_- 16자 이상이어야 합니다." >&2
