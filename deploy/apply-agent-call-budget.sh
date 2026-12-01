@@ -20,6 +20,8 @@ elif [[ $# -ne 0 ]]; then
   exit 2
 fi
 cd "$(dirname "$0")"
+# shellcheck source=ops/pre-change.sh
+source ops/pre-change.sh
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-oreumit-bootstrap}"
 compose=(docker compose -p "$COMPOSE_PROJECT_NAME"
   -f compose.yaml -f compose.catalog.yaml -f compose.langflow.yaml
@@ -85,6 +87,10 @@ else
       fi
       exit "$result"
     fi
+  fi
+  if [[ "$pending" == 0 ]]; then
+    phase=pre_change_backup
+    ops_pre_change_backup "apply-agent-call-budget $mode"
   fi
   phase=flow_change
   if [[ "$mode" == rollback ]]; then

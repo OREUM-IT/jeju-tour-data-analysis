@@ -43,6 +43,22 @@ jobs:
         run: |
           python3 -m pip install --quiet "psycopg[binary]==3.2.13"
           python3 -m unittest deploy/tests/test_weather_collector.py deploy/tests/test_weather_refresh_loop.py deploy/tests/test_weather_radar.py
+  ops-backup-alerts:
+    # Backup + alerts (docs/37): unit tests, then real Docker containers with the server's compose labels and
+    # pinned images → encrypted backup → fake S3 → restore drill → monitor alerts. No AWS or Kakao calls.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {persist-credentials: false}
+      - name: Unit tests (SigV4 vector, S3/SNS/Kakao against a local fake, monitor state, gpg bundle)
+        run: python3 -m unittest deploy/tests/test_ops.py
+      - name: Docker end-to-end
+        run: bash deploy/tests/ops-docker-e2e.sh
+      - name: Shell syntax
+        run: |
+          bash -n deploy/apply-ops.sh deploy/ops/aws-setup.sh deploy/ops/pre-change.sh
+          systemd-analyze calendar '*-*-* 04:20:00 Asia/Seoul' '*:0/5'
   private-gateway:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
