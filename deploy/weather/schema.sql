@@ -23,3 +23,12 @@ create table if not exists weather.collector_state (
   value text not null,
   updated_at timestamptz not null default now()
 );
+
+-- Phase 3: radar composite (PCPH) for the Jeju window, int16 mm×100 (-1 = nodata), zlib (weather/radar.py)
+create table if not exists weather.radar_frame (
+  tm timestamptz not null, acc smallint not null,
+  i0 smallint not null, j0 smallint not null, nx smallint not null, ny smallint not null,
+  data bytea not null, nodata integer not null, wet integer not null, max_mm100 integer not null,
+  fetched_at timestamptz not null default now(),
+  primary key (tm, acc)
+);
