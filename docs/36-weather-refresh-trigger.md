@@ -33,18 +33,18 @@
 
 ## 적용 순서 (사용자 실행)
 
-1. 비밀을 만든다. 어느 컴퓨터에서든 된다. 출력된 값은 아래 2·3에만 쓰고 채팅·문서·스크린숏에 남기지 않는다(남았으면 새로 만든다).
-   ```bash
-   openssl rand -hex 32
-   ```
-2. Vercel → jeju-tour → Settings → Environment Variables → **Production**에 `WEATHER_REFRESH_SECRET`로 넣고 Redeploy 한다. 앱 PR이 병합·배포된 뒤여야 한다.
-3. Lightsail의 저장소 폴더(`~/oreumit-agent`)를 최신으로 받고 같은 값을 저장한다. 이후 명령은 모두 그 폴더에서 실행한다.
+비밀은 Lightsail에서 만들어 저장한다. 서버 터미널(특히 AWS 브라우저 SSH)에서는 보이지 않는 입력란에 붙여 넣기가 잘 안 되기 때문이다. 만든 값은 Vercel에 한 번 붙여 넣는다. 이 값은 채팅·문서·스크린숏에 남기지 않는다. 남았으면 `--generate`로 새로 만들고 Vercel 값도 바꾼다.
+
+1. Lightsail의 저장소 폴더(`~/oreumit-agent`)를 최신으로 받는다. 이후 명령은 모두 그 폴더에서 실행한다.
    ```bash
    cd ~/oreumit-agent && git diff --quiet && git diff --cached --quiet && git fetch origin refs/heads/main:refs/remotes/origin/main && git merge --ff-only origin/main
    ```
+2. 비밀을 만들어 저장한다. `deploy/.local/weather.env`(권한 600)에 저장되고, 값이 한 번 표시된다.
    ```bash
-   sudo bash deploy/set-weather-secret.sh
+   sudo bash deploy/set-weather-secret.sh --generate
    ```
+   다시 보려면 `sudo cat deploy/.local/weather.env`. 이미 가진 값을 쓰려면 `--generate` 없이 실행해 붙여 넣는다.
+3. 표시된 값을 Vercel → jeju-tour → Settings → Environment Variables → **Production**의 `WEATHER_REFRESH_SECRET`에 넣고(이미 있으면 바꾸고) Redeploy 한다. 앱 PR이 병합·배포된 뒤여야 한다.
 4. 확인 뒤 시작한다.
    ```bash
    sudo bash deploy/apply-weather-refresh.sh
