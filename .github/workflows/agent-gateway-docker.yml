@@ -11,6 +11,37 @@ concurrency:
   group: agent-gateway-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  weather-collector:
+    # Weather DB phase 2 (docs/36): hash-pinned image build + collector against a disposable PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: {POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: jeju_sandbox}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci -d jeju_sandbox" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {persist-credentials: false}
+      - name: Build the collector image (pinned base, hash-pinned psycopg) and import the driver as nobody
+        run: |
+          docker build -q -t oreumit-weather-collector:ci deploy/weather
+          docker run --rm --entrypoint python oreumit-weather-collector:ci -c "import psycopg, sys; print(psycopg.__version__); sys.exit(0 if psycopg.__version__ == '3.2.13' else 1)"
+          docker run --rm --entrypoint id oreumit-weather-collector:ci
+      - name: Compose file is valid with the collector profile
+        run: |
+          mkdir -p deploy/.local
+          printf 'WEATHER_REFRESH_SECRET=%s\nKMA_API_KEY=ci\n' "$(openssl rand -hex 32)" > deploy/.local/weather.env
+          printf 'WEATHER_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)" > deploy/.local/weather-db.env
+          docker compose -p oreumit-weather -f deploy/compose.weather.yaml --profile collector config --quiet
+      - name: Collector tests against PostgreSQL (schema, gaps, budget, hourly push)
+        env:
+          WEATHER_TEST_DSN: postgresql://ci:ci@127.0.0.1:5432/jeju_sandbox
+        run: |
+          python3 -m pip install --quiet "psycopg[binary]==3.2.13"
+          python3 -m unittest deploy/tests/test_weather_collector.py deploy/tests/test_weather_refresh_loop.py
   private-gateway:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

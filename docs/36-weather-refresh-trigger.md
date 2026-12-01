@@ -87,7 +87,61 @@
 - 컨테이너는 26분째 `healthy`였다.
 - 확인하지 않은 것: 사용자 화면에서 첫 날씨 요청이 빨라졌는지(요청 Server-Timing 비교), 예보가 30분 뒤 이 호출로 새로 받아지는지, 기상청 하루 호출량.
 
+## 2단계: 매분 수집기 (2026-12-01 구현)
+
+```
+[Lightsail oreumit-weather] weather-collector (profile collector, 1분마다)
+   │  기상청 API허브 nph-aws2_min (stn=0 · disp=0, 앱과 같은 호출) → 제주 42지점만
+   ├─▶ 내부 DB jeju_sandbox · schema weather.aws_minute (지점 × 분, 기본 400일 보관)
+   └─▶ 10분마다 지난 시간 · 지금 시간 지점별 요약 → 앱 POST /api/cron/weather/hourly
+                                              → Supabase public.app_weather_hourly (400일)
+[앱] 챌린지 기상 증빙: 고른 AWS 지점의 최근 약 1시간 최대 15분 강수 · 돌풍 · 풍속을 지금 값과 함께 판정
+     GET /api/weather/history?stn=…&hours=… (지점별 지난 날씨)
+```
+
+| 파일 | 역할 |
+|---|---|
+| `deploy/weather/collector.py` | 매분 수집, 90분 안의 빈 분 채우기(한 번에 3분, 분마다 최대 3번 시도), 10분마다 시간별 요약 전송, 하루 기상청 호출 상한(`KMA_DAILY_CAP`, 기본 2,500), 401·403이면 30분 쉼, 매일 04시 보관 기간 지난 행 삭제 |
+| `deploy/weather/schema.sql` · `grant.sql` | `weather` 스키마·표. `weather_collector` 역할은 이 두 표만 읽고 쓴다(새 표 생성·`public` 접근 불가). 로컬 PostgreSQL 16에서 확인 |
+| `deploy/weather/Dockerfile` · `requirements.txt` | 1단계와 같은 `python:3.13-alpine` digest + psycopg 3.2.13(해시 고정, x86_64·aarch64) |
+| `deploy/apply-weather-collector.sh` | 역할 비밀번호 생성(`.local/weather-db.env`, 600) → 스키마·역할·권한(표준 입력으로, 비밀번호가 명령 인자에 남지 않음) → 이미지 빌드 → 한 번 실행 확인 → 시작. `--verify-only`·`--disable`(쌓인 자료는 남김) |
+| `deploy/set-weather-secret.sh --kma-key` | 기상청 키를 보이지 않는 입력으로 받아 `.local/weather.env`에 더한다(받은 길이만 보여 줌) |
+| `deploy/tests/test_weather_collector.py` | 해석·시간별 요약·호출 상한·전송 나누기, `WEATHER_TEST_DSN`이 있으면 실제 PostgreSQL로 저장·빈 분 채우기·재시도 상한·인증 실패 쉼·보관 정리 |
+
+- **기상청 호출:** 하루 약 1,440회에 빈 분 채우기가 더해진다. 1단계 주기 갱신(앱)과 같은 키를 쓰며, 상한 2,500회를 넘으면 그날은 멈춘다.
+- **용량(추정):** 내부 DB는 하루 약 6만 행(약 8~10 MB)이라 400일이면 3~4 GB다(디스크 146 GB 남음). Supabase는 하루 약 1,000행(약 0.15 MB)이다.
+- **시간 강수:** 일누적(`RN_DAY`) 차이로 계산한다. 그 시간 직전 10분 안의 기록이 없으면 마지막 분의 60분 누적(`RN_60M`)으로 대신하는데, 이 값은 덜 찬 시간에서 앞 시간을 포함할 수 있다.
+
+### 2단계 적용 순서 (사용자 실행)
+
+1. 앱 PR을 병합한다. Vercel이 배포하며, 새 환경변수는 없다(1단계 `WEATHER_REFRESH_SECRET`을 그대로 쓴다).
+2. Lightsail 저장소를 최신으로 받는다.
+   ```bash
+   cd ~/oreumit-agent && git diff --quiet && git diff --cached --quiet && git fetch origin refs/heads/main:refs/remotes/origin/main && git merge --ff-only origin/main
+   ```
+3. 기상청 키를 저장한다. Vercel의 `KMA_API_KEY`와 같은 값이며, 받은 길이만 표시된다. `--generate`는 다시 실행하지 않는다(1단계 비밀이 바뀐다).
+   ```bash
+   sudo bash deploy/set-weather-secret.sh --kma-key
+   ```
+4. 준비·확인·시작한다.
+   ```bash
+   sudo bash deploy/apply-weather-collector.sh
+   ```
+5. 기록을 본다. `latest.stored`가 42에 가깝고 `hourly.status`가 200이면 정상이다.
+   ```bash
+   sudo docker logs --tail 5 oreumit-weather-weather-collector-1
+   ```
+
+### 2단계에서 확인한 것 (이 작업 환경)
+
+- 수집기 시험 11건(실제 PostgreSQL 16 포함)과 트리거 시험 6건이 통과했다.
+- 로컬 PostgreSQL 16에 `schema.sql`·역할·권한을 적용했다. 수집기 역할은 `public`·`weather`에 새 표를 만들지 못했다.
+- 가짜 기상청 → 수집기 → 저장 → 빈 분 채우기 → 빌드한 앱 서버의 `/api/cron/weather/hourly` → 앱 DB(로컬 PostgreSQL, Supabase 대신) → `GET /api/weather/history`까지 이어지는 것을 확인했다. 비밀 없는 요청은 401, 제주 밖 지점은 400이었다.
+- 확인하지 못한 것:
+  - Docker 이미지 빌드. Docker Hub가 요청 제한(429)에 걸려 이 환경에서는 하지 못했고, CI `weather-collector` 작업이 한다.
+  - Lightsail 실행, 실제 기상청 매분 호출, 실제 Supabase 저장.
+  - 챌린지 증빙 화면에서 최근 최대값이 반영되는지(실제 요청).
+
 ## 다음 단계 (아직 안 함)
 
-- 2단계: Halla-GeoData 수집기로 AWS 매분 원자료를 Lightsail 내부 DB(`jeju_sandbox`, 사용 35 MB)에 쌓고, 시간별 요약만 Supabase로 보낸다.
 - 3단계: 레이더 500 m 격자와 경사로 한라산 코스·구간별 강수·운무 정보를 만든다.
