@@ -77,6 +77,8 @@ class Aws:
             return urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx if req.full_url.startswith("https") else None)
         except urllib.error.HTTPError as e:
             raise AwsError(e.code, _code(e.read())) from None
+        except (urllib.error.URLError, OSError) as e:  # 주소를 못 찾음(버킷 이름·리전 오타) · 연결 실패
+            raise AwsError(0, f"연결 실패 {urllib.parse.urlsplit(req.full_url).hostname}: {getattr(e, 'reason', e)}") from None
 
     def put_object(self, bucket: str, key: str, path: str, content_type: str = "application/octet-stream") -> dict:
         """Single PUT (≤5 GB) of a local file. SSE-S3 requested explicitly; payload hash signed (no streaming)."""
@@ -101,12 +103,15 @@ class Aws:
                 return {"status": r.status, "etag": (r.headers.get("ETag") or "").strip('"'), "bytes": size, "sha256": payload_hash}
 
     def sns_publish(self, topic_arn: str, subject: str, message: str) -> dict:
-        host = f"sns.{self.region}.amazonaws.com"
+        # 주제가 있는 리전으로 보낸다 (arn:aws:sns:<region>:<account>:<name>) — 버킷과 다른 리전이어도 된다
+        parts = topic_arn.split(":")
+        region = parts[3] if len(parts) == 6 and parts[3] else self.region
+        host = f"sns.{region}.amazonaws.com"
         base = self.endpoint_sns or f"https://{host}"
         body = urllib.parse.urlencode({"Action": "Publish", "Version": "2010-03-31", "TopicArn": topic_arn,
                                        "Subject": subject[:100], "Message": message[:200_000]}).encode()
         headers = sign("POST", host, "/", {}, {"content-type": "application/x-www-form-urlencoded; charset=utf-8"},
-                       hashlib.sha256(body).hexdigest(), self.region, "sns", self.key_id, self.secret)
+                       hashlib.sha256(body).hexdigest(), region, "sns", self.key_id, self.secret)
         headers.pop("host")
         req = urllib.request.Request(base + "/", data=body, method="POST", headers=headers)
         with self._open(req) as r:

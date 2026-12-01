@@ -21,7 +21,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "$email" ]] || { echo '사용법: bash aws-setup.sh --email 알림받을주소 [--region ap-northeast-2]' >&2; exit 2; }
-export AWS_DEFAULT_REGION="$region"
+# CloudShell 은 콘솔의 지금 리전을 AWS_REGION 으로 미리 정해 둔다 — AWS_REGION 이 AWS_DEFAULT_REGION 보다 앞서므로 둘 다 바꾼다
+# (2026-12-01: AWS_DEFAULT_REGION 만 바꿔 SNS 주제가 콘솔 리전 us-east-1 에 만들어졌다)
+export AWS_REGION="$region" AWS_DEFAULT_REGION="$region"
 account=$(aws sts get-caller-identity --query Account --output text)
 bucket=${bucket:-oreumit-backup-$account-$region}
 user=oreumit-ops-lightsail
@@ -31,6 +33,11 @@ echo "== S3 버킷 $bucket"
 if ! aws s3api head-bucket --bucket "$bucket" 2>/dev/null; then
   if [[ "$region" == us-east-1 ]]; then aws s3api create-bucket --bucket "$bucket" >/dev/null
   else aws s3api create-bucket --bucket "$bucket" --create-bucket-configuration "LocationConstraint=$region" >/dev/null; fi
+fi
+loc=$(aws s3api get-bucket-location --bucket "$bucket" --query LocationConstraint --output text)
+[[ "$loc" == None || "$loc" == null ]] && loc=us-east-1
+if [[ "$loc" != "$region" ]]; then
+  echo "버킷 $bucket 은 $loc 리전에 있습니다 (요청 $region). 서버 설정의 AWS 리전에 $loc 를 넣으세요." >&2
 fi
 aws s3api put-public-access-block --bucket "$bucket" --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
@@ -67,7 +74,7 @@ aws iam put-user-policy --user-name "$user" --policy-name oreumit-ops-write-only
 keys=$(aws iam list-access-keys --user-name "$user" --query 'AccessKeyMetadata[].AccessKeyId' --output text)
 echo
 echo "===== ops.py configure 에 넣을 값 ====="
-echo "AWS 리전:      $region"
+echo "AWS 리전:      ${loc:-$region}"
 echo "S3 버킷 이름:  $bucket"
 echo "SNS 주제 ARN:  $topic"
 if [[ -z "$keys" || "$keys" == None || "$new_key" == 1 ]]; then
