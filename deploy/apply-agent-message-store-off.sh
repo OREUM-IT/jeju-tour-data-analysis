@@ -28,6 +28,8 @@ elif [[ $# -ne 0 ]]; then
   exit 2
 fi
 cd "$(dirname "$0")"
+# shellcheck source=ops/pre-change.sh
+source ops/pre-change.sh
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-oreumit-bootstrap}"
 compose=(docker compose -p "$COMPOSE_PROJECT_NAME"
   -f compose.yaml -f compose.catalog.yaml -f compose.langflow.yaml
@@ -98,6 +100,10 @@ else
   idle_gate idle_check
   # Accepts only the exact reviewed 8-call or rule-action graph (or its other
   # storage variant); anything else stops before a PATCH with GATEWAY_EXISTING_FLOW_DIFFERS.
+  if [[ "$pending" == 0 ]]; then
+    phase=pre_change_backup
+    ops_pre_change_backup "apply-agent-message-store-off $mode"
+  fi
   phase=flow_change
   if [[ "$mode" == rollback ]]; then
     python3 prepare-gateway.py --message-store-on-flow

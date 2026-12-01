@@ -25,6 +25,8 @@ elif [[ $# -ne 0 ]]; then
   exit 2
 fi
 cd "$(dirname "$0")"
+# shellcheck source=ops/pre-change.sh
+source ops/pre-change.sh
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-oreumit-bootstrap}"
 compose=(docker compose -p "$COMPOSE_PROJECT_NAME"
   -f compose.yaml -f compose.catalog.yaml -f compose.langflow.yaml
@@ -65,6 +67,8 @@ case "$mode" in
     phase=offline_check
     "${compose[@]}" exec -T jeju-mcp node --input-type=module - < tests/check-overtourism.mjs
     # Creates the flow only when missing; an edited or older stored flow stops here (use --replace-flow).
+    phase=pre_change_backup
+    ops_pre_change_backup 'apply-overtourism-agent'
     phase=flow
     python3 prepare-overtourism.py --provision
     idle_gate idle_before_gateway
@@ -74,6 +78,8 @@ case "$mode" in
     # Gate before the stored flow changes too: from then until agent-gateway is recreated,
     # the running pin no longer matches and the diagnosis route answers OVERTOURISM_FLOW_CHANGED.
     idle_gate idle_check
+    phase=pre_change_backup
+    ops_pre_change_backup 'apply-overtourism-agent --replace-flow'
     phase=flow
     python3 prepare-overtourism.py --replace
     idle_gate idle_before_gateway

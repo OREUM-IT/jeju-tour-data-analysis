@@ -25,6 +25,8 @@ elif [[ $# -ne 0 ]]; then
   exit 2
 fi
 cd "$(dirname "$0")"
+# shellcheck source=ops/pre-change.sh
+source ops/pre-change.sh
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-oreumit-bootstrap}"
 compose=(docker compose -p "$COMPOSE_PROJECT_NAME"
   -f compose.yaml -f compose.catalog.yaml -f compose.langflow.yaml
@@ -93,6 +95,10 @@ if [[ "$mode" == verify ]]; then
   fi
 elif [[ "$mode" == rollback ]]; then
   idle_gate idle_check
+  if [[ "$pending" == 0 ]]; then
+    phase=pre_change_backup
+    ops_pre_change_backup "apply-agent-rule-action --rollback"
+  fi
   phase=flow_change
   python3 prepare-gateway.py --rule-action-rollback-flow
   phase=recreate_gateway
@@ -108,6 +114,10 @@ else
   "${compose[@]}" exec -T jeju-mcp node --input-type=module - < tests/check-rule-action.mjs
   # The MCP restart dropped no live scope, but new work may have arrived since.
   idle_gate idle_before_flow_change
+  if [[ "$pending" == 0 ]]; then
+    phase=pre_change_backup
+    ops_pre_change_backup "apply-agent-rule-action"
+  fi
   phase=flow_change
   python3 prepare-gateway.py --rule-action-flow
   phase=recreate_gateway
