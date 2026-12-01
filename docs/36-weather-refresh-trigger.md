@@ -73,6 +73,20 @@
   - `set-weather-secret.sh`는 가상 터미널에서 저장(권한 600)되고, 짧은 값과 터미널이 아닌 입력은 거부했다.
 - 확인하지 않은 것: AWS Lightsail에서의 실행, 운영 Vercel·기상청 호출, Vercel Firewall이 Lightsail 요청을 막는지 여부.
 
+## AWS 적용 결과 (사용자 제공 출력, 2026-12-01)
+
+작성자가 AWS에서 직접 실행한 결과가 아니다.
+
+- 처음 세 번은 `unauthorized`(401)였다. Vercel 값을 바꾼 뒤 Redeploy가 끝나기 전에 실행한 것으로 본다(추정). 이후 `--generate`로 만든 값을 Vercel Production에 넣고 다시 배포하자 통과했다. 같은 응답이 Lightsail에서는 Vercel 보안 검사에 막히지 않았다(`blocked` 아님).
+- 첫 확인(18:00 KST): `status:200`·`kind:ok`·`ms:733`·`refreshOk:28`(AWS 1 + 특보 1 + 홈 13지점 × 실황·예보 26)·`refreshFail:0`·`inline:28`. `inline`은 Redeploy 직후 새 인스턴스의 첫 DB 읽기가 2초를 넘겨 캐시가 임대 없이 바로 받은 것으로 본다(코드 경로상 추정).
+- 이후 5회(18:05~18:25 KST): 모두 `ok`, `inline:0`, 앱 처리 425~1036 ms, 왕복 0.5~1.5초.
+  - `refreshOk`는 2(AWS 3분·특보 5분 주기)였다.
+  - 18:15 회차만 15였다. 2에 13지점 초단기실황(매시 HH:15 갱신 정책)이 더해진 값이다.
+  - 주기 호출이 기존 캐시 정책대로만 기상청을 부르는 것을 확인했다.
+  - `forecast`는 모두 `fresh`였다.
+- 컨테이너는 26분째 `healthy`였다.
+- 확인하지 않은 것: 사용자 화면에서 첫 날씨 요청이 빨라졌는지(요청 Server-Timing 비교), 예보가 30분 뒤 이 호출로 새로 받아지는지, 기상청 하루 호출량.
+
 ## 다음 단계 (아직 안 함)
 
 - 2단계: Halla-GeoData 수집기로 AWS 매분 원자료를 Lightsail 내부 DB(`jeju_sandbox`, 사용 35 MB)에 쌓고, 시간별 요약만 Supabase로 보낸다.
