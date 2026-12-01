@@ -1,0 +1,46 @@
+# Weather refresh trigger (weather DB phase 1). Calls the app's GET /api/cron/weather
+# every 5 minutes so users read a refreshed shared cache instead of waiting for KMA.
+# Separate compose project: applying, stopping or removing it never touches the
+# Agent stack (oreumit-bootstrap). No ports, no volumes, no database access.
+# Helper: deploy/apply-weather-refresh.sh  Docs: docs/36-weather-refresh-trigger.md
+name: oreumit-weather
+services:
+  weather-refresh:
+    # python:3.13-alpine, digest retrieved 2026-12-01 (standard library only).
+    image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+    env_file:
+      - path: .local/weather.env
+        required: true
+    environment:
+      WEATHER_REFRESH_URL: "${WEATHER_REFRESH_URL:-https://www.oreumit.com/api/cron/weather}"
+      WEATHER_REFRESH_INTERVAL: "${WEATHER_REFRESH_INTERVAL:-300}"
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: [python, -u, /opt/oreumit/refresh-loop.py]
+    volumes:
+      - type: bind
+        source: ./weather/refresh-loop.py
+        target: /opt/oreumit/refresh-loop.py
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [weather_egress]
+    user: "65534:65534"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=1m,mode=1777"]
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 16
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, /opt/oreumit/refresh-loop.py, --health]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 200s
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}
+networks:
+  weather_egress: {}
