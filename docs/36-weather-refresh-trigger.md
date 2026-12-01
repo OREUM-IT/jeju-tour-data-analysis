@@ -33,14 +33,14 @@
 
 ## 적용 순서 (사용자 실행)
 
-1. 비밀을 만든다. 어느 컴퓨터에서든 된다. 출력된 값은 아래 2·3에만 쓴다.
+1. 비밀을 만든다. 어느 컴퓨터에서든 된다. 출력된 값은 아래 2·3에만 쓰고 채팅·문서·스크린숏에 남기지 않는다(남았으면 새로 만든다).
    ```bash
    openssl rand -hex 32
    ```
 2. Vercel → jeju-tour → Settings → Environment Variables → **Production**에 `WEATHER_REFRESH_SECRET`로 넣고 Redeploy 한다. 앱 PR이 병합·배포된 뒤여야 한다.
-3. Lightsail에서 저장소를 최신으로 받고 같은 값을 저장한다.
+3. Lightsail의 저장소 폴더(`~/oreumit-agent`)를 최신으로 받고 같은 값을 저장한다. 이후 명령은 모두 그 폴더에서 실행한다.
    ```bash
-   cd ~/jeju-tour-data-analysis && git pull origin main
+   cd ~/oreumit-agent && git diff --quiet && git diff --cached --quiet && git fetch origin refs/heads/main:refs/remotes/origin/main && git merge --ff-only origin/main
    ```
    ```bash
    sudo bash deploy/set-weather-secret.sh
