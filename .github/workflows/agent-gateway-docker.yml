@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   weather-collector:
-    # Weather DB phase 2 (docs/36): hash-pinned image build + collector against a disposable PostgreSQL
+    # Weather DB phases 2-3 (docs/36): hash-pinned image build + minute collector and radar against a disposable PostgreSQL
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -30,18 +30,19 @@ jobs:
           docker build -q -t oreumit-weather-collector:ci deploy/weather
           docker run --rm --entrypoint python oreumit-weather-collector:ci -c "import psycopg, sys; print(psycopg.__version__); sys.exit(0 if psycopg.__version__ == '3.2.13' else 1)"
           docker run --rm --entrypoint id oreumit-weather-collector:ci
+          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 --entrypoint python oreumit-weather-collector:ci -c "import sys; sys.path.insert(0, '/opt/oreumit'); import radar; print(radar.EXPECT, radar.WINDOW)"
       - name: Compose file is valid with the collector profile
         run: |
           mkdir -p deploy/.local
           printf 'WEATHER_REFRESH_SECRET=%s\nKMA_API_KEY=ci\n' "$(openssl rand -hex 32)" > deploy/.local/weather.env
           printf 'WEATHER_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)" > deploy/.local/weather-db.env
           docker compose -p oreumit-weather -f deploy/compose.weather.yaml --profile collector config --quiet
-      - name: Collector tests against PostgreSQL (schema, gaps, budget, hourly push)
+      - name: Collector and radar tests against PostgreSQL (schema, gaps, budget, hourly push, radar window)
         env:
           WEATHER_TEST_DSN: postgresql://ci:ci@127.0.0.1:5432/jeju_sandbox
         run: |
           python3 -m pip install --quiet "psycopg[binary]==3.2.13"
-          python3 -m unittest deploy/tests/test_weather_collector.py deploy/tests/test_weather_refresh_loop.py
+          python3 -m unittest deploy/tests/test_weather_collector.py deploy/tests/test_weather_refresh_loop.py deploy/tests/test_weather_radar.py
   private-gateway:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

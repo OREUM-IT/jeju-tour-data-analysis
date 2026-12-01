@@ -82,6 +82,46 @@ services:
     logging:
       driver: json-file
       options: {max-size: 10m, max-file: "3"}
+  # Phase 3 (profile "collector", started only by apply-weather-radar.sh): KMA radar composite (PCPH 60 min)
+  # every 10 minutes → Jeju window (160×108 cells) → weather.radar_frame + app POST /api/cron/weather/radar.
+  # Same image as the minute collector; ~47 MB streamed per request, only the window kept in memory.
+  weather-radar:
+    profiles: [collector]
+    image: oreumit-weather-collector:local
+    entrypoint: [python, -u, /opt/oreumit/radar.py]
+    env_file:
+      - path: .local/weather.env
+        required: true
+      - path: .local/weather-db.env
+        required: true
+    environment:
+      WEATHER_RADAR_URL: "${WEATHER_RADAR_URL:-https://www.oreumit.com/api/cron/weather/radar}"
+      WEATHER_DB_HOST: postgres
+      WEATHER_DB_NAME: jeju_sandbox
+      WEATHER_DB_USER: weather_collector
+      RADAR_INTERVAL_MIN: "${RADAR_INTERVAL_MIN:-10}"
+      RADAR_RETENTION_DAYS: "${RADAR_RETENTION_DAYS:-30}"
+      RADAR_DAILY_CAP: "${RADAR_DAILY_CAP:-200}"
+      PYTHONDONTWRITEBYTECODE: "1"
+    networks: [weather_egress, bootstrap_db]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=1m,mode=1777"]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 16
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, /opt/oreumit/radar.py, --health]
+      interval: 120s
+      timeout: 10s
+      retries: 3
+      start_period: 900s
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
 networks:
   weather_egress: {}
   bootstrap_db:

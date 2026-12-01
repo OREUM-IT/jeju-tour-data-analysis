@@ -157,6 +157,60 @@
   - Lightsail 실행, 실제 기상청 매분 호출, 실제 Supabase 저장.
   - 챌린지 증빙 화면에서 최근 최대값이 반영되는지(실제 요청).
 
-## 다음 단계 (아직 안 함)
+## 3단계: 레이더 합성 수집 (2026-12-01 구현)
 
-- 3단계: 레이더 500 m 격자와 경사로 한라산 코스·구간별 강수·운무 정보를 만든다.
+```
+[Lightsail oreumit-weather] weather-radar (profile collector, 10분마다)
+   │  기상청 API허브 nph-rdr_cmp1_api (cmp=PCPH · acc=60 · qcd=MSK · map=HB · disp=A, 약 47 MB ASCII)
+   │  → 줄 단위로 읽으며 제주 창(i 1144–1303 · j 614–721, 160×108칸)만 남김
+   ├─▶ 내부 DB jeju_sandbox · weather.radar_frame (시각 × 누적, int16 mm×100 zlib, 기본 30일)
+   └─▶ 앱 POST /api/cron/weather/radar → Supabase public.app_weather_radar (12시간)
+[앱] GET /api/weather/trails: 6개 탐방로 구간별 지금 강수 · 3시간 누적 · 급경사 · 운무 · 주의 단계
+     한라산 테마 「실시간 기상」 탭 카드
+```
+
+| 파일 | 역할 |
+|---|---|
+| `deploy/weather/radar.py` | 10분마다 (지금 − 20분)을 10분 단위로 내린 시각의 프레임을 받는다. 이미 저장한 시각은 다시 받지 않는다. 401·403이면 1시간 쉬고, 하루 요청 상한은 200회(`RADAR_DAILY_CAP`)다. `--once`·`--health` |
+| `deploy/weather/schema.sql` · `grant.sql` | `weather.radar_frame` 표를 더한다. `weather_collector` 역할은 이 표도 읽고 쓴다 |
+| `deploy/weather/Dockerfile` | 같은 이미지에 `radar.py`를 더한다. 새 의존성은 없다 |
+| `deploy/compose.weather.yaml` | `weather-radar` 서비스(같은 이미지, 128 MB·CPU 0.5, 상태 검사 120초) |
+| `deploy/apply-weather-radar.sh` | `apply-weather-collector.sh`를 다시 실행해 스키마·이미지를 맞춘다. 레이더를 한 번 받아 저장·앱 전송을 확인한 뒤 시작한다. `--verify-only`·`--disable`(쌓인 프레임은 남김) |
+| `deploy/tests/test_weather_radar.py` | 창 자르기·특수 코드·헤더/행 수 검사·압축 형식·시각 계산과 실제 크기(2305×2881) 스트림을 시험한다. `WEATHER_TEST_DSN`이 있으면 PostgreSQL로 저장·중복 건너뛰기·인증 실패 쉼·보관 정리도 본다 |
+
+- **격자·값:** 앱 `src/radar-grid.ts`와 같은 정의다(LCC 30°/60°, 원점 38°N 126°E, WGS84, 칸 중심 ((i−1121)×500, (j−1681)×500) m). 기상청 코드 −25000(에코 없음)은 0, 그 밖의 음수는 자료 없음(−1)으로 바꾼다. 각 행 끝의 `=` 수와 헤더 크기가 맞지 않으면 그 프레임을 버린다.
+- **기상청 호출:** 하루 최대 144회이고, 하루 상한은 200회다. 매분 수집기와 같은 키를 쓴다. 키가 API허브 「레이더 합성」에 활용신청되어 있지 않으면 403이 나고 1시간마다 다시 시도한다.
+- **받는 양(추정):** 한 번에 약 47 MB라 하루 약 6.8 GB를 받는다. Lightsail은 들어오는 전송량을 세지 않는다. 기상청 쪽 부담을 줄이려면 `RADAR_INTERVAL_MIN`을 20·30으로 늘린다. 그러면 3시간 누적은 60분 간격 프레임만 쓰므로 그대로다.
+- **메모리:** 창 밖 값은 버리며 읽어서, 실제 크기 시험에서 약 0.1초·RSS 18 MB였다(작업 환경).
+- **앱 쪽 구간 분석:** 앱 `docs/weather-refresh.md` 3단계 절에 있다. 주의 단계는 Halla-GeoData 규칙이다. 3시간 30/60/90 mm면 주의/경계/심각이고, 급경사가 없으면 한 단계 낮추며, 지금 10 mm/h 이상이면 적어도 주의다. 운무는 산지 AWS 기온을 구간 고도로 낮춘 추정이다. 공식 예보·통제가 아니다.
+
+### 3단계 적용 순서 (사용자 실행)
+
+1. API허브에서 같은 키로 「레이더 합성」(`nph-rdr_cmp1_api`) 활용신청이 되어 있는지 확인한다. 되어 있지 않으면 4단계의 한 번 실행이 403으로 멈춘다.
+2. 앱 PR을 병합한다. Vercel이 배포하며, 새 환경변수는 없다.
+3. Lightsail 저장소를 최신으로 받는다.
+   ```bash
+   cd ~/oreumit-agent && git diff --quiet && git diff --cached --quiet && git fetch origin refs/heads/main:refs/remotes/origin/main && git merge --ff-only origin/main
+   ```
+4. 적용한다. 앞부분은 2단계 helper가 다시 돌며(스키마·이미지·매분 수집기 한 번 실행), 이어 레이더를 한 번 받는다(최대 4분).
+   ```bash
+   sudo bash deploy/apply-weather-radar.sh
+   ```
+5. 기록을 본다. `stored:true`, `push.status` 200이면 정상이다.
+   ```bash
+   sudo docker logs --tail 3 oreumit-weather-weather-radar-1
+   ```
+
+### 3단계에서 확인한 것 (이 작업 환경)
+
+- 레이더 시험 6건(실제 PostgreSQL 16 포함)과 앱 시험 8건이 통과했다.
+- 앱 격자 변환은 Halla-GeoData 제주 격자 9,449칸 중심과 모두 같은 칸이었다.
+- 합성 프레임 3개(지금·60분·120분 전)를 빌드한 앱 서버에 보내 `/api/weather/trails`를 확인했다(로컬 PostgreSQL, Supabase 대신). 6개 탐방로·15구간의 고도·급경사·단계가 나왔다.
+  - 돈내코 선형은 정상 쪽에서 시작하고 5.12 km 끊긴 곳이 있었다. 입구부터 다시 이어 붙이게 고친 뒤 고도가 568→1,605 m로 이어졌다.
+  - 어리목·영실 선형은 윗세 대피소에서 끝나 남벽분기점 구간은 만들지 않는다.
+- 한라산 「실시간 기상」 탭의 카드를 로컬 화면으로 확인했다.
+- 확인하지 못한 것:
+  - 실제 기상청 레이더 응답. 작업 환경에서 기상청에 닿지 못해 Halla-GeoData가 기록한 형식(헤더 2305,2881, 행 끝 `=`)으로 만든 합성 응답으로만 시험했다.
+  - 키의 레이더 합성 활용신청 상태, Lightsail 실행, 실제 Supabase 저장.
+  - 운무 판정. 작업 환경에서는 산지 AWS 관측이 없어 비었다.
+  - Docker 이미지 빌드(CI `weather-collector` 작업이 한다).
