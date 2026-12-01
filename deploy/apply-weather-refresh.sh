@@ -18,7 +18,7 @@ esac
 compose=(docker compose -p oreumit-weather -f compose.weather.yaml)
 
 if [[ "$mode" == "disable" ]]; then
-  "${compose[@]}" down --remove-orphans
+  "${compose[@]}" rm -sf weather-refresh
   echo '{"stage":"weather-refresh-disabled","note":"앱은 예전처럼 사용자 요청이 직접 받는 방식으로 동작합니다"}'
   exit 0
 fi
@@ -53,7 +53,7 @@ case "$kind" in
 esac
 [[ "$mode" == "verify" ]] && { echo '{"stage":"verified","started":false}'; exit 0; }
 
-"${compose[@]}" up -d --remove-orphans
+"${compose[@]}" up -d --no-deps weather-refresh
 sleep 3
 "${compose[@]}" ps --format 'table {{.Name}}\t{{.Status}}'
 echo '{"stage":"weather-refresh-applied","interval":"300s","logs":"sudo docker compose -p oreumit-weather -f deploy/compose.weather.yaml logs --tail 20"}'
