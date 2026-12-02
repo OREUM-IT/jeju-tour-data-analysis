@@ -1529,6 +1529,20 @@ cd ~/oreumit-agent && sudo env COMPOSE_PROJECT_NAME=oreumit-bootstrap bash deplo
 - 모델을 부르는 세 번째 세트 수집은 요금이 들어 사용자가 정한다. 같은 96문항(두 번째 세트)으로 고친 효과를 재지 않는다.
 - `productionReady:false`를 유지한다.
 
+**AWS 적용 결과(2026-12-02, 사용자 제공 출력).** PR #63 병합(`main@9d755ed`) 뒤 사용자가 `apply-agent-queue.sh`를 실행해 붙여 준 출력이다. 작성자의 AWS 실행이 아니다.
+
+- 이미지 빌드: `jeju-mcp`는 `src/` 층부터 다시 만들어졌다. `agent-gateway`는 바뀐 것이 없어 캐시 그대로다.
+- 유휴 확인을 통과했다(`queued`·`running`·`uncertain` 0, `activeScopes:0`).
+- 두 서비스를 재생성했다(`Healthy` 1.1초·6.1초).
+- 후보 복구 오프라인 검사(`candidate-recovery-offline-runtime`, `placeCount:981`)를 통과했다.
+- 이미지 안 Gateway 시험 17개·14개가 모두 통과했다(상류 실패 500 시험 포함).
+- 공개 인증(`scope:public`)과 큐 준비(`maxConcurrent:2`)를 통과했다.
+- 끝 줄은 `agent-queue-applied`였다.
+- 흐름은 바꾸지 않았으므로 [적용 뒤 확인 SQL](#적용-뒤-확인-sql)의 경계는 같은 날 규칙 동작 재적용 시각 그대로다.
+- 모델은 실행하지 않았다.
+- 걷기 규칙은 같은 checkout의 MCP 이미지에 그대로 들어 있다. 이 적용 뒤 `check-walk-route.mjs`는 다시 실행하지 않았다.
+- 효과(차단 비율과 도구 오류)는 웹 실행이 쌓인 뒤 차단 사유 SQL로 본다. 아직 모른다.
+
 ### 제한 부하 검사(승인 뒤에만)
 
 `deploy/check-agent-load.py`는 합성 추천 요청을 정해진 수만큼 실제 Gateway로 보내고 대기·실행 시간과 메모리를 잰다. **실제 모델 요금이 든다. 사용자가 건수와 시간대를 정해 명시적으로 승인하기 전에는 실행하지 않는다.** 이 문서 작성 환경에서는 실제 Gateway에 실행하지 않았다.
