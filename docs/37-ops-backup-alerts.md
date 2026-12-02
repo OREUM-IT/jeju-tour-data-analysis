@@ -143,6 +143,32 @@ sudo python3 deploy/ops/ops.py restore-drill --file /var/backups/oreumit/restore
 
 처음 실제 복원은 연습 결과를 보며 함께 진행한다.
 
+## AWS 적용 결과 (사용자 제공 출력, 2026-12-02)
+
+작성자가 AWS에서 직접 실행한 결과가 아니다. 사용자는 카카오톡 알림을 쓰지 않기로 했다(운영 알림은 운영자 본인만 받으므로 이메일과 바깥 감시로 충분).
+
+- 첫 시도 문제와 대응(이 PR):
+  - CloudShell이 콘솔 리전을 `AWS_REGION`으로 정해 두어 SNS 주제가 `us-east-1`에 만들어졌다. `aws-setup.sh`가 `AWS_REGION`도 바꾸게 고쳤다. 다시 실행했더니 버킷 `ap-northeast-2` 확인, 서울에 주제 생성.
+  - `configure`에서 리전 칸에 버킷 이름이 들어가 `keygen` 업로드가 주소를 못 찾았다. 모양 검사를 더했다.
+  - 숨김 입력란 붙여 넣기 문제로 `keygen` 암호는 셸 `read`로 받아 표준 입력으로 넘겼다.
+  - 설정 출력이 채팅에 붙여지면서 IAM 키 Secret 하나가 노출됐다. 사용자는 키를 바꾸지 않기로 했다(그 키는 이 버킷 PutObject와 이 주제 Publish만 가능). 쓰지 않는 키는 지우도록 안내했다.
+- `apply-ops.sh`:
+  - 시험 알림 `email: ok`
+  - 첫 전체 백업: 10.3초, 암호화 묶음 43 MB, S3 `daily/2026/12/…-daily.tar.gpg` 200
+    - langflow-db 33 MB
+    - langflow 데이터 9 MB
+    - postgres 0.7 MB
+    - Gateway SQLite 17 KB
+    - `.local` 0.4 MB
+  - 타이머: 감시 5분, 백업 다음 실행 19:20 UTC(04:20 KST 무렵)
+  - `status`:
+    - 컨테이너 9개 모두 `running/healthy`
+    - 매분 관측 175초 전, 레이더 320초 전
+    - 디스크 6%
+    - 문제 없음
+  - 마지막 줄 `ops-applied`
+- 확인하지 않은 것: 메일 실제 수신(구독 확인 여부), 다음 날 04:20 자동 백업, 운영에서의 복원 연습, 바깥 감시(UptimeRobot) 등록.
+
 ## 이 작업 환경에서 확인한 것 (2026-12-01)
 
 - 단위 시험 11건이 통과했다.
