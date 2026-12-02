@@ -355,6 +355,10 @@ cd ~/oreumit-agent/deploy && sudo docker compose -p oreumit-bootstrap -f compose
 
 `"scope":"walk-route-offline-runtime"`과 `"routesWithheld":true`가 나와야 한다(로컬 사본의 `routePlaces`는 48). 이전 이미지에서는 `WALK_ROUTE_OFFLINE_CHECK_FAILED`로 끝난다. `apply-agent-queue.sh`로 적용했다면 흐름을 바꾸지 않으므로 [적용 뒤 확인 SQL](32-agent-gateway-tunnel.md#적용-뒤-확인-sql)의 경계는 옮겨지지 않는다. `run-gateway-eval.sh reference`는 이미지가 아니라 checkout의 코드를 쓴다. 다만 2026-11-25에 3절 2단계를 실행한 서버에는 그때의 `deploy/.local/gateway-eval/reference-*`가 남아 있어(지우지 않았다면) 첫 단계(`requests`)에서 `EEXIST`로 멈춘다. 이 도구는 이미 있는 파일에 쓰지 않으므로 덮어쓰지는 않는다(코드 확인, 이 작업 환경에서 같은 동작 확인). 3절 2단계처럼 선택 단계다. 새 규칙의 AWS 기준선을 만들려면 먼저 5.5절의 sha256 대조를 마치고, `deploy/.local/gateway-eval/reference-*`와 `deploy/gateway-eval-reports/reference-{report,collection}.json`을 다른 곳으로 옮긴 뒤 실행한다(제안). 새 보고서의 `model`·`flow`(`no-model-first-3`·`rule-action`)는 11-25 보고서와 같아서, 둘은 파일을 둔 곳으로만 구별된다. `productionReady:false`를 유지한다.
 
+#### 2026-12-02 AWS 적용 결과(사용자 제공 출력)
+
+사용자가 PR #50과 함께 `apply-agent-rule-action.sh` 한 번으로 적용했다(`main@4bbd381` checkout, 끝 줄 `agent-rule-action-applied`). 이어 실행한 위 확인 명령의 출력은 `"scope":"walk-route-offline-runtime"`·`"placeCount":981`·`"routePlaces":48`·`"routesWithheld":true`였다. AWS 카탈로그의 경로 장소 수도 로컬 사본과 같은 48이다. 흐름이 바뀌었으므로 확인 SQL의 경계가 옮겨졌다. 적용 출력 전체는 [32 문서](32-agent-gateway-tunnel.md#2026-12-02-aws-적용-결과사용자-제공-출력)에 있다. 모델은 실행하지 않았다. 웹 설문 요청에는 템플릿 문장이 없어 지금 웹 추천은 거의 바뀌지 않는다. GPT 안의 경로 10개가 사라지는지는 모델을 부르는 수집으로만 잰다(사용자 결정). `run-gateway-eval.sh reference`는 실행하지 않았다.
+
 ## 7. 남는 것과 지우는 것
 
 - `deploy/.local/gateway-eval/`(0700, root): 문항·정답·요청·응답 원문·세부 채점. Git에 넣지 않는다. 비교가 끝나면 사용자가 지워도 된다. 다만 짝지은 비교(5.4절)를 하려면 그때까지 남겨 둔다(제안).
