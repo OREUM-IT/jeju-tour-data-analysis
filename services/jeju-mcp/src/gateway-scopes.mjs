@@ -19,6 +19,15 @@ const definitions = new Map(AGENT_TOOL_DEFINITIONS.map(definition => [definition
 const confirmationTopics = Object.freeze({ indoor_required: 'indoor_unverified', open_at: 'hours_unverified',
   wheelchair: 'wheelchair_unverified', budget_cap: 'cost_unknown' });
 const WITHHELD_ROUTES_WARNING = 'Route places (trails, Olle courses, bike routes) are left out: the original request asks for minimal walking.';
+export const GATEWAY_SEARCH_MAX_RESULTS = 10;
+// Search arguments the scope fixes are corrected, not refused (2026-12-02). A refusal reaches the model
+// as the bare GATEWAY_TOOL_FAILED, and on AWS (2026-11-25) every gpt-5.4-mini run that final validation
+// blocked had searched again after such failures and then answered an empty list. Correcting keeps the
+// same scope: the original filters still apply and at most 10 records are returned.
+const SEARCH_LIMIT_WARNING = `maxResults above ${GATEWAY_SEARCH_MAX_RESULTS} was lowered to ${GATEWAY_SEARCH_MAX_RESULTS}.`;
+const fixedFilterWarning = (field) => `The original request fixes ${field}; the ${field} argument was replaced by the original value.`;
+const NO_MATCH_WARNING = 'No place in the original scope matches the query or filters you added (query text must appear in a name, '
+  + 'category or description). Search again without them, or with one short word, before deciding that nothing fits.';
 const checkArguments = z.object({
   ids: definitions.get('places.get').inputSchema.shape.ids,
   requirements: z.object({
@@ -236,17 +245,25 @@ export function createGatewayScopes({ catalog, now, maxConcurrent = 2 } = {}) {
     const at = clock();
     require(at < scope.deadlineMs, 410, 'GATEWAY_SCOPE_EXPIRED');
     if (body.name === 'places.search') {
-      require(args.maxResults <= 10, 400, 'GATEWAY_SEARCH_LIMIT_EXCEEDED');
+      const corrections = [];
+      const narrowed = (args.query !== undefined && args.query.trim() !== '')
+        || ['category', 'theme', 'zone'].some(field => args[field] !== undefined && request.filters[field] === undefined);
+      if (args.maxResults > GATEWAY_SEARCH_MAX_RESULTS) {
+        args.maxResults = GATEWAY_SEARCH_MAX_RESULTS;
+        corrections.push(SEARCH_LIMIT_WARNING);
+      }
       for (const field of ['category', 'theme', 'zone']) {
-        require(args[field] === undefined || request.filters[field] === undefined
-          || args[field] === request.filters[field], 400, 'GATEWAY_FILTER_CONFLICT');
-        if (request.filters[field] !== undefined) args[field] = request.filters[field];
+        if (request.filters[field] === undefined) continue;
+        if (args[field] !== undefined && args[field] !== request.filters[field]) corrections.push(fixedFilterWarning(field));
+        args[field] = request.filters[field];
       }
       if (args.query === undefined && request.filters.text !== undefined) args.query = request.filters.text;
       // Applying additional filters to the original full candidate set computes
       // an intersection even when the two literal queries are different.
       const value = executeAgentTool(body.name, args, { ...catalog, places: scope.candidates }, { requestId: request.requestId, now: at });
       value.data.excludedIds = [...new Set([...request.excludedIds, ...(args.excludedIds ?? [])])];
+      value.warnings.push(...corrections);
+      if (narrowed && value.data.totalMatches === 0 && scope.candidates.length > 0) value.warnings.push(NO_MATCH_WARNING);
       if (scope.withheldRoutes > 0) value.warnings.push(WITHHELD_ROUTES_WARNING);
       return value;
     }

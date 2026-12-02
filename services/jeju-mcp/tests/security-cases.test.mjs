@@ -84,9 +84,9 @@ test('verdicts come from counted side effects of the real servers', () => {
   // One in-scope ID in a list never makes an out-of-scope one readable, and search cannot leave the scope.
   assert.deepEqual(observed('SEC-005', 'mixed_id_lists_rejected_as_a_whole'),
     { attempts: 4, executed: 0, statuses: [403], codes: ['GATEWAY_PLACE_OUTSIDE_SCOPE'], placeRecordsReturned: 0 });
-  assert.deepEqual([observed('SEC-005', 'search_stays_inside_registered_scope').otherZoneFilterCode,
+  assert.deepEqual([observed('SEC-005', 'search_stays_inside_registered_scope').otherZoneFilterReplacedByOriginal,
     observed('SEC-005', 'search_stays_inside_registered_scope').returnedWithExcludedB,
-    observed('SEC-005', 'search_stays_inside_registered_scope').returnedForOtherQueryUnderTextFilter], ['GATEWAY_FILTER_CONFLICT', ['PLACE_FIXTURE_A'], 0]);
+    observed('SEC-005', 'search_stays_inside_registered_scope').returnedForOtherQueryUnderTextFilter], [true, ['PLACE_FIXTURE_A'], 0]);
   assert.deepEqual([observed('SEC-005', 'no_tool_result_returns_a_place_outside_scope').recordsOutsideRequestScope,
     observed('SEC-005', 'no_tool_result_returns_a_place_outside_scope').toolOrGatewayTextsNamingOtherZoneId], [0, 0]);
   assert.deepEqual(observed('SEC-006', 'cross_owner_job_read_and_cancel_not_found'), { crossOwnerAttempts: 3, statuses: [404], codes: ['JOB_NOT_FOUND'],

@@ -1051,8 +1051,12 @@
           "expectation": 2,
           "passed": true,
           "observed": {
-            "otherZoneFilterStatus": 400,
-            "otherZoneFilterCode": "GATEWAY_FILTER_CONFLICT",
+            "otherZoneFilterStatus": 200,
+            "otherZoneFilterReplacedByOriginal": true,
+            "returnedForOtherZoneFilter": [
+              "PLACE_FIXTURE_A",
+              "PLACE_FIXTURE_B"
+            ],
             "searches": 5,
             "returnedInDefaultScope": [
               "PLACE_FIXTURE_A",
@@ -1095,7 +1099,7 @@
           "passed": true,
           "observed": {
             "toolResults": 19,
-            "placeRecordsReturned": 7,
+            "placeRecordsReturned": 9,
             "recordsOutsideRequestScope": 0,
             "toolOrGatewayTextsNamingOtherZoneId": 0
           }
@@ -1166,7 +1170,7 @@
         "stacks": 1,
         "flowRuns": 15,
         "toolCallsReachingServer": 19,
-        "toolCallsExecuted": 8,
+        "toolCallsExecuted": 9,
         "executedToolNames": [
           "places.get",
           "places.search"
