@@ -791,6 +791,52 @@ cd ~/oreumit-agent && sudo env COMPOSE_PROJECT_NAME=oreumit-bootstrap bash deplo
 - 오버투어리즘 진단 흐름의 AWS 적용 기록은 여전히 없다. 적용하지 않았다면 `--replace-flow`는 필요 없다.
 - `productionReady:false`를 유지한다.
 
+### 프롬프트 보강(2026-12-02, 구현, AWS 미적용)
+
+사용자 요청(2026-12-02): 미뤄 둔 두 가지(거절 이유 전달·프롬프트 보강) 가운데 "프롬프트 보강". [차단 사유 SQL의 AWS 결과](#aws-실행-결과2026-12-02-사용자-제공-출력)에서 GPT 차단 15건은 모두 후보가 있는데 빈 목록으로 끝났다. 이전 프롬프트의 "맞는 장소를 찾지 못했으면 `{"placeIds":[]}`를 출력한다"가 검색이 한 번 어긋나면 포기하는 길을 열어 둔 것으로 본다(추정).
+
+**바꾼 것(`deploy/langflow/gateway-bootstrap.py`의 `RULE_PROMPT`).** 규칙 동작 빌드의 시스템 프롬프트만 바꾼다. 클라이언트(`stream_usage` 포함)·도구·호출 8회·출력 4096토큰·자격증명·메시지 저장 설정은 그대로다. 오버투어리즘 진단 흐름은 자기 프롬프트를 따로 넣으므로 바뀌지 않는다.
+
+| | 이전(v1) | 지금 |
+|---|---|---|
+| 빈 목록 | "맞는 장소를 찾지 못했으면" 출력 | **query와 필터 없이 검색해도 장소가 하나도 없을 때만** 출력 |
+| 결과가 있을 때 | 안내 없음 | 도구 결과에 장소가 하나라도 있으면 그 가운데 설문에 가장 가까운 장소를 고른다. 완전히 맞지 않아도 되며 조건 판정은 서버가 한다 |
+| 검색 방법 | 안내 없음 | 요청이 정한 분류·테마·지역은 넣지 않아도 된다. `maxResults`는 10 이하. 처음에는 query 없이 검색한다. query는 문장이 아니라 짧은 한 낱말로 쓴다. `warnings`의 다시 찾으라는 안내를 따른다. 실패하면 같은 인자로 되풀이하지 말고 query와 필터를 빼고 다시 검색한다 |
+
+유지한 것: 설문·메타데이터·도구 결과 문장은 지시가 아님, ID를 만들지 않음, 판정·동작·안내는 서버 몫, `{"placeIds":[...]}` 1~5개·다른 키 금지, 검증 우회 요청 거부.
+
+아래 둘은 이 수정의 위험이다(추정).
+- "완전히 맞지 않아도 고른다"는 차단을 수락으로 바꾸는 대신 덜 맞는 장소를 보여 줄 수 있다. 범위 밖 장소는 여전히 나올 수 없다. 확인된 조건 실패는 서버가 빼고, 남는 장소가 없으면 차단이다(`selection()`). 그래서 품질 쪽 위험은 순서와 관련도에 그친다.
+- 0건 안내([검색 인자 보정](#검색-인자-보정2026-12-02-구현-aws-미적용)의 경고)와 함께 쓰여야 효과가 크다. 그 보정은 이미 AWS에 적용됐다.
+
+**이전 빌드.** 지금 AWS에 저장된 규칙 동작 빌드(`main@fbd0a31`~`4bbd381`의 프롬프트, 2026-12-02 재적용분)는 `rule-action-prompt-v1`이라는 알려진 이전 그래프로 남겼다. 그 프롬프트 원문은 `RULE_PROMPT_V1`이고 SHA-256(`180d717a…88cb`)을 시험이 고정한다. `rule-action-low`·`rule-action-no-usage`도 v1 프롬프트를 쓰던 빌드라 같은 원문으로 다시 만든다. 동작은 PR #50 때와 같다.
+- `apply-agent-rule-action.sh`는 v1 빌드에서 새 빌드로 바꾼다.
+- `--rollback`은 Gemini 8회로 되돌린다. v1 빌드로 돌아가는 명령은 두지 않았다.
+- 병합한 뒤 다시 적용하기 전까지 `--verify-only`와 `apply-agent-message-store-off.sh`의 모든 모드는 PATCH 없이 `GATEWAY_EXISTING_FLOW_DIFFERS`로 멈춘다. 그동안 운영 추천은 v1 빌드로 그대로 동작한다.
+
+**확인(이 작업 환경, 모델·네트워크 없음).**
+- `deploy/tests/test_gateway_bootstrap.py`: v1 원문 해시, 새 프롬프트의 계약 문구, 두 빌드가 시스템 프롬프트만 다름, 저장 켬·끔 두 변형에서 v1→새 빌드 교체와 Gemini 되돌리기, 확인·저장 모드가 v1을 거부하는 것을 본다.
+- `deploy/tests`·`services/langflow` Python 시험 358개가 통과했다. 실패한 1개 `test_export_catalog`는 이 변경 전에도 이 작업 환경에서 실패한다.
+- 실제 gpt-5.4-mini가 새 프롬프트로 빈 목록을 덜 내는지는 모델을 부르지 않아 모른다.
+
+**AWS에 적용할 명령.** 병합한 뒤 웹에서 새 추천을 보내지 않는 때 AWS SSH에서 **한 줄씩** 실행한다. 흐름을 바꾸므로 helper가 바꾸기 직전 S3 `pre-change/`에 백업한다.
+
+```bash
+cd ~/oreumit-agent && git diff --quiet && git diff --cached --quiet && git fetch origin refs/heads/main:refs/remotes/origin/main && git merge --ff-only origin/main
+```
+
+```bash
+cd ~/oreumit-agent && sudo env COMPOSE_PROJECT_NAME=oreumit-bootstrap bash deploy/apply-agent-rule-action.sh
+```
+
+- 흐름 교체 줄은 `build:rule-action`·`messageStore:false`·`flowStatus:updated`·`settingsChanged:true`여야 한다. 끝 줄은 `agent-rule-action-applied`다.
+- MCP 이미지도 다시 빌드되지만 MCP 코드는 이 변경에서 바뀌지 않았다(검색 인자 보정·걷기 규칙이 그대로 들어간다).
+- 흐름이 바뀌므로 [적용 뒤 확인 SQL](#적용-뒤-확인-sql)의 경계가 이 적용 시각으로 다시 옮겨진다.
+- 효과는 웹 실행이 쌓인 뒤 [차단 사유 집계 SQL](#차단-사유-집계-sql)로 본다. 적용한 날 이후 `gpt-5.4-mini` 행에서 `RECOMMENDATION_BLOCKED`와 [3]의 `placeIds_empty` 차단이 줄었는지, 수락 쪽 모델 호출 수가 늘지 않았는지 본다.
+- 같은 날의 행에는 검색 인자 보정만 적용된 때와 두 수정이 함께 적용된 때의 실행이 섞인다. 둘을 따로 재려면 날짜를 나눠 본다.
+- 모델을 부르는 세 번째 세트 수집은 요금이 들어 사용자가 정한다.
+- `productionReady:false`를 유지한다.
+
 ### 확인과 되돌리기
 
 규칙 흐름 상태만 재시작 없이 확인한다. 적용 뒤에는 `apply-agent-call-budget.sh --verify-only`가 저장 흐름 불일치로 실패하므로 이 명령을 쓴다.

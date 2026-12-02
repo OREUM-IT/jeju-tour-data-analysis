@@ -568,7 +568,7 @@ class GatewayBootstrapTests(unittest.TestCase):
         legacy = gateway.build_flow(Langflow(), TEMPLATE, SOURCE, SETUP)
         budget = gateway.budget_flow(legacy)
         rule = gateway.rule_action_flow(budget)
-        low = gateway.rule_action_flow(budget, get_llm=gateway.OPENAI_GET_LLM_LOW)
+        low = gateway.rule_action_flow(budget, get_llm=gateway.OPENAI_GET_LLM_LOW, prompt=gateway.RULE_PROMPT_V1)
         code = lambda flow: agent_fields(flow)['code']['value']
         self.assertIn('reasoning_effort="none"', code(rule))
         self.assertNotIn('reasoning_effort="low"', code(rule))
@@ -610,7 +610,9 @@ class GatewayBootstrapTests(unittest.TestCase):
         legacy = gateway.build_flow(Langflow(), TEMPLATE, SOURCE, SETUP)
         budget = gateway.budget_flow(legacy)
         rule = gateway.rule_action_flow(budget)
-        no_usage = gateway.rule_action_flow(budget, get_llm=gateway.OPENAI_GET_LLM_NO_USAGE)
+        no_usage = gateway.rule_action_flow(budget, get_llm=gateway.OPENAI_GET_LLM_NO_USAGE, prompt=gateway.RULE_PROMPT_V1)
+        # The no-usage build kept the v1 prompt; compare clients against the v1-prompt build of this client.
+        prompt_v1 = gateway.rule_action_flow(budget, prompt=gateway.RULE_PROMPT_V1)
         # The deployed method text, docstring included, is pinned to what those commits stored.
         self.assertEqual(hashlib.sha256(gateway.OPENAI_GET_LLM_NO_USAGE.encode()).hexdigest(),
                          gateway.OPENAI_GET_LLM_NO_USAGE_SHA256)
@@ -628,7 +630,7 @@ class GatewayBootstrapTests(unittest.TestCase):
             flow = copy.deepcopy(flow)
             agent_fields(flow).pop('code')
             return flow
-        self.assertEqual(without_client(rule), without_client(no_usage))
+        self.assertEqual(without_client(prompt_v1), without_client(no_usage))
         self.assertNotEqual(gateway.flow_sha256(rule['data']), gateway.flow_sha256(no_usage['data']))
         for store in (True, False):
             variant = (lambda flow: flow) if store else gateway.without_message_store
@@ -670,9 +672,48 @@ class GatewayBootstrapTests(unittest.TestCase):
                     self.assertEqual(client.state['keys'], keys)
                     self.assertEqual(len(client.state['flows']), 1)
 
+    def test_deployed_v1_prompt_build_switches_to_the_current_prompt_and_rolls_back(self):
+        """AWS stores the usage build of main@4bbd381 with the v1 prompt, which allowed giving up with an empty list."""
+        legacy = gateway.build_flow(Langflow(), TEMPLATE, SOURCE, SETUP)
+        budget = gateway.budget_flow(legacy)
+        rule = gateway.rule_action_flow(budget)
+        v1 = gateway.rule_action_flow(budget, prompt=gateway.RULE_PROMPT_V1)
+        # The deployed prompt text is pinned to what main@fbd0a31..4bbd381 stored.
+        self.assertEqual(hashlib.sha256(gateway.RULE_PROMPT_V1.encode()).hexdigest(), gateway.RULE_PROMPT_V1_SHA256)
+        self.assertEqual(gateway.RULE_PROMPT_V1_SHA256, '180d717a5c5e48c9523aaa2847d0b21675639679f60521a35d71c76e451e88cb')
+        self.assertIn('맞는 장소를 찾지 못했으면 {"placeIds":[]}를 출력한다', gateway.RULE_PROMPT_V1)
+        # The current prompt keeps the contract and narrows the empty answer to an empty unfiltered search.
+        prompt = gateway.RULE_PROMPT
+        self.assertNotIn('맞는 장소를 찾지 못했으면', prompt)
+        for phrase in ('{"placeIds":["도구 결과의 ID", ...]}', '1~5개', '다른 키는 넣지 않는다', 'maxResults는 10 이하',
+                       'query 없이', 'warnings', '장소가 하나도 없을 때만', '도구 결과에서 받은 ID만 쓴다'):
+            self.assertIn(phrase, prompt)
+        def without_prompt(flow):
+            flow = copy.deepcopy(flow)
+            agent_fields(flow).pop('system_prompt')
+            return flow
+        # Only the system prompt differs: same client, tools, budget and credential.
+        self.assertEqual(without_prompt(rule), without_prompt(v1))
+        self.assertNotEqual(gateway.flow_sha256(rule['data']), gateway.flow_sha256(v1['data']))
+        for store in (True, False):
+            variant = (lambda flow: flow) if store else gateway.without_message_store
+            for mode, target, expected in (('rule-action', 'rule-action', rule),
+                                           ('rule-action-rollback', 'vertex-8-call', budget)):
+                with self.subTest(store=store, mode=mode):
+                    client = Langflow()
+                    client.state['variables'].append({'name': 'JEJU_OPENAI_API_KEY', 'type': 'Credential', 'has_value': True})
+                    flow_id = run(client)['flowId']
+                    self.stored_as(client, flow_id, variant(v1))
+                    for check in ('check-rule-action', 'message-store-off', 'message-store-on'):
+                        with self.assertRaisesRegex(gateway.GatewayBootstrapError, '^GATEWAY_EXISTING_FLOW_DIFFERS$'):
+                            migrate(Langflow(client.state), check)
+                    result = migrate(Langflow(client.state), mode)
+                    self.assertEqual((result['flowStatus'], result['build'], result['messageStore']), ('updated', target, store))
+                    self.assertEqual(client.state['flows'][flow_id]['data'], variant(expected)['data'])
+
     def test_earlier_rule_action_builds_are_only_previous_states_of_the_two_switches(self):
-        previous = {name for name, _ in gateway.PREVIOUS_RULE_ACTION}
-        self.assertEqual(previous, {'rule-action-low', 'rule-action-no-usage'})
+        previous = {name for name, *_ in gateway.PREVIOUS_RULE_ACTION}
+        self.assertEqual(previous, {'rule-action-low', 'rule-action-no-usage', 'rule-action-prompt-v1'})
         for mode, pairs in gateway.SWITCHES.items():
             sources = {before for (before, _), _ in pairs}
             targets = {target for _, (target, _) in pairs}
