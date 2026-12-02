@@ -837,6 +837,39 @@ cd ~/oreumit-agent && sudo env COMPOSE_PROJECT_NAME=oreumit-bootstrap bash deplo
 - 모델을 부르는 세 번째 세트 수집은 요금이 들어 사용자가 정한다.
 - `productionReady:false`를 유지한다.
 
+#### AWS 적용 결과(사용자 제공 출력, 2026-12-02)
+
+PR #64·#65 병합(`main@e4fa7e8`) 뒤 사용자가 AWS에서 적용 명령을 실행했다. 작성자의 AWS 실행이 아니다.
+
+- **적용 실행.** 붙여 준 출력은 아래 줄까지였고 그 뒤는 받지 못했다.
+  - `flowChangePending:false`: 끝나지 않은 이전 변경 없음.
+  - MCP 이미지 빌드: MCP 코드가 바뀌지 않아 모든 층이 캐시였다.
+  - 유휴 확인: 대기·실행·불확실 모두 0.
+  - MCP `Healthy`, `rule-action-offline-runtime`(981곳) 통과.
+  - 두 번째 유휴 확인 통과.
+  - 변경 전 백업 시작 줄(`pre-change-backup`).
+- **이어서 실행한 `--verify-only`**(전체 출력):
+  - `flowChangePending:false`.
+  - `gateway-rule-action-checked`: `build:rule-action`·`messageStore:false`·`modelCallLimit:8`·`settingsChanged:false`.
+  - 공개 인증 `public` 통과.
+  - 큐 준비 `queue-runtime-ready`: 대기·실행 0, `maxConcurrent:2`.
+  - 끝 줄 `agent-rule-action-verified`.
+  - 모델은 실행하지 않았다.
+
+**판정.** 흐름이 새 프롬프트 빌드로 바뀌고 적용이 끝난 것으로 본다. 근거는 둘이다.
+- 확인 검사는 지금 코드의 규칙 동작 빌드만 받아들인다. 병합 전 저장돼 있던 v1 빌드였다면 `GATEWAY_EXISTING_FLOW_DIFFERS`로 멈췄을 것이다(시험으로 확인한 동작).
+- 흐름 변경 표시가 없다(`flowChangePending:false`). 이 표시는 helper의 마지막 단계(`--complete-flow-change`)에서 지워진다.
+
+**보지 못한 것.**
+- 흐름 교체 줄(`flowStatus:updated`), `agent-gateway` 재생성 줄, 적용 실행의 끝 줄.
+- 백업 결과 줄. 다만 백업이 실패하면 helper가 흐름을 바꾸기 전에 멈추므로, 흐름이 바뀐 것으로 보아 백업은 성공한 것으로 본다(추정, S3 `pre-change/`에서 확인할 수 있다).
+- 정확한 적용 시각. [적용 뒤 확인 SQL](#적용-뒤-확인-sql)은 경계를 DB의 마지막 흐름 변경 시각에서 읽으므로 따로 적지 않아도 된다.
+
+**다음 확인.**
+- 로그인 웹 추천이 최종 검증까지 간 뒤 [적용 뒤 확인 SQL](#적용-뒤-확인-sql)을 실행해 이 빌드의 `can_judge:t`·`passed:t`를 본다.
+- 웹 실행이 쌓이면 [차단 사유 집계 SQL](#차단-사유-집계-sql)과 지연·토큰 SQL에서 위 "AWS에 적용할 명령" 아래의 항목들을 본다: 빈 목록 차단·도구 오류, 수락 쪽 모델 호출 수, `gpt-5.4-mini` 토큰.
+- 12-02 행에는 이 적용 전후 실행이 섞인다.
+
 ### 확인과 되돌리기
 
 규칙 흐름 상태만 재시작 없이 확인한다. 적용 뒤에는 `apply-agent-call-budget.sh --verify-only`가 저장 흐름 불일치로 실패하므로 이 명령을 쓴다.
