@@ -166,10 +166,34 @@ test('search can only narrow original candidates, preserving omitted filters and
   assert.deepEqual(narrowed.data.items.map(item => item.id), ['p1']);
   assert.equal(narrowed.data.totalMatches, 1);
   assert.deepEqual(scopes.call(tool('places.search', { excludedIds: ['p1'] })).data.items.map(item => item.id), ['p2']);
-  for (const args of [{ category: 'food' }, { theme: 'food' }, { zone: 'E' }]) {
-    throwsCode(() => scopes.call(tool('places.search', args)), 'GATEWAY_FILTER_CONFLICT', 400);
+  // A filter the request fixes is replaced by the original value, never widened or refused (2026-12-02).
+  for (const [field, value] of [['category', 'food'], ['theme', 'food'], ['zone', 'E']]) {
+    const corrected = scopes.call(tool('places.search', { [field]: value }));
+    assert.deepEqual(corrected.data.items.map(item => item.id), ['p1', 'p2']);
+    assert.equal(corrected.data[field], field === 'zone' ? 'JC' : 'art');
+    assert.ok(corrected.warnings.includes(`The original request fixes ${field}; the ${field} argument was replaced by the original value.`));
   }
-  throwsCode(() => scopes.call(tool('places.search', { maxResults: 11 })), 'GATEWAY_SEARCH_LIMIT_EXCEEDED', 400);
+  const same = scopes.call(tool('places.search', { category: 'art' }));
+  assert.ok(!same.warnings.some(warning => warning.startsWith('The original request fixes')));
+  const capped = scopes.call(tool('places.search', { maxResults: 50 }));
+  assert.equal(capped.data.returned, 2);
+  assert.ok(capped.warnings.includes('maxResults above 10 was lowered to 10.'));
+  assert.ok(!all.warnings.includes('maxResults above 10 was lowered to 10.'));
+});
+
+test('a search that the model narrowed to nothing tells the model to widen it', () => {
+  const scopes = createGatewayScopes({ catalog: catalog(), now: NOW });
+  scopes.register(registration());
+  const hint = warning => warning.startsWith('No place in the original scope matches the query or filters you added');
+  const none = scopes.call(tool('places.search', { query: '가족과 함께 가기 좋은 조용한 실내 체험' }));
+  assert.equal(none.data.totalMatches, 0);
+  assert.equal(none.warnings.filter(hint).length, 1);
+  assert.ok(!scopes.call(tool('places.search', { query: '미술관' })).warnings.some(hint));
+  assert.ok(!scopes.call(tool('places.search', {})).warnings.some(hint));
+  // An empty scope is not something a wider search can fix.
+  const empty = createGatewayScopes({ catalog: catalog(), now: NOW });
+  empty.register(registration(request({ excludedIds: ['excluded', 'p1', 'p2'] })));
+  assert.ok(!empty.call(tool('places.search', { query: '미술관' })).warnings.some(hint));
 });
 
 test('original exclusions above tool input limit remain enforced without rejecting a valid request', () => {

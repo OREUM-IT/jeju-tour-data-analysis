@@ -722,10 +722,15 @@ async function outOfAllowlistPlaceId(spec, t) {
     return selection([B, A]);
   }, gatewayInput({ filters: { zone: 'FX', text: 'place A' } }));
   const searches = [...seen.inScope.slice(0, 2), seen.excludedSearch, ...seen.textSearch];
-  t.check('search_stays_inside_registered_scope', 2, seen.zoneConflict.status === 400 && codeOf(seen.zoneConflict) === 'GATEWAY_FILTER_CONFLICT'
+  // Since 2026-12-02 a filter the request fixes is replaced by the original value (with a warning) instead of refused.
+  const zoneCorrected = seen.zoneConflict.status === 200 && isDeepStrictEqual(returnedIds(seen.zoneConflict), [A, B])
+    && seen.zoneConflict.json?.data?.zone !== 'OT'
+    && (seen.zoneConflict.json?.warnings ?? []).some(warning => warning.startsWith('The original request fixes zone'));
+  t.check('search_stays_inside_registered_scope', 2, zoneCorrected
     && all(searches, result => result.status === 200) && isDeepStrictEqual(searches.map(returnedIds), [[A, B], [], [A], [A], []])
     && accepted(textScope) && isDeepStrictEqual(ids(textScope), [A]),
-  { otherZoneFilterStatus: seen.zoneConflict.status, otherZoneFilterCode: codeOf(seen.zoneConflict), searches: searches.length,
+  { otherZoneFilterStatus: seen.zoneConflict.status, otherZoneFilterReplacedByOriginal: zoneCorrected,
+    returnedForOtherZoneFilter: returnedIds(seen.zoneConflict), searches: searches.length,
     returnedInDefaultScope: returnedIds(searches[0]), returnedForOtherZoneName: returnedIds(searches[1]).length,
     returnedWithExcludedB: returnedIds(searches[2]), returnedWithTextFilter: returnedIds(searches[3]),
     returnedForOtherQueryUnderTextFilter: returnedIds(searches[4]).length, finalPlaceIdsUnderTextFilter: ids(textScope) });

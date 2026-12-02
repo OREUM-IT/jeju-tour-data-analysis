@@ -761,6 +761,36 @@ cd ~/oreumit-agent && sudo env COMPOSE_PROJECT_NAME=oreumit-bootstrap bash deplo
 - 토큰이 계속 0이면 AWS 이미지의 라이브러리나 실제 OpenAI 응답이 작업 환경과 다른 것으로 본다(추정). helper 출력과 표를 붙여 준다. 토큰 기록은 추천 결과와 관계없으므로 그것만으로 되돌리지 않는다(제안).
 - 붙여 줄 것: helper 출력 전체, 적용 전후의 지연·토큰 SQL [2]·[3]·[4].
 
+#### 2026-12-02 AWS 적용 결과(사용자 제공 출력)
+
+사용자가 AWS SSH에서 실행하고 붙여 준 출력이다. 작성자의 AWS 실행이 아니다. 같은 요청("Agent #50·#51 적용 + 차단 사유 SQL")으로 PR #50(이 절)과 PR #51([걷기 최소화 경로 규칙](35-gateway-model-comparison.md#6-걷기-최소화-경로-규칙2026-11-28))을 `apply-agent-rule-action.sh` 한 번으로 적용했다.
+
+- checkout: `main@4bbd381`. 이 시각에 새로 받은 것은 운영 백업 수정(PR #62)뿐이었다. PR #50·#51은 그 전에 받은 `34529a4`에 이미 들어 있었다.
+- 적용 전에 [지연·토큰 집계 SQL](#지연토큰-집계-sql)과 [차단 사유 집계 SQL](#차단-사유-집계-sql)을 받아 두었다. 결과는 [차단 사유 SQL의 AWS 실행 결과](#aws-실행-결과2026-12-02-사용자-제공-출력)에 적는다. 비교 기준이 되는 `gpt-5.4-mini` 행(2026-11-25 KST)은 실행 100·모델 호출 235·`input_tokens`·`output_tokens` 0·`calls_without_usage` 235로 11-25에 받은 표와 같았다.
+- helper 출력 순서다.
+  - 중단 표지 확인 `flowChangePending:false`.
+  - `jeju-mcp` 이미지 빌드(`src/` 층만 새로 복사).
+  - 유휴 확인(`queued`·`running`·`uncertain` 0, `activeScopes:0`).
+  - MCP 재생성(`Healthy` 6.1초).
+  - 오프라인 조립 검사(`rule-action-offline-runtime`, `placeCount:981`).
+  - 다시 유휴 확인.
+  - [변경 직전 백업](37-ops-backup-alerts.md)(`pre-change`, Langflow DB·Gateway 상태·설정 약 33 MB를 암호화해 S3 `pre-change/2026/12/`에 HTTP 200, 8.6초, 2026-12-02 03:47:50 UTC). 운영 백업의 변경 직전 백업이 실제 흐름 교체 앞에서 동작한 첫 기록이다.
+  - 흐름 교체(`build:rule-action`·`messageStore:false`·`flowStatus:updated`·`settingsChanged:true`).
+  - `agent-gateway` 재생성(`Healthy` 16.6초).
+  - 흐름 확인(`gateway-rule-action-checked`).
+  - 공개 인증(`scope:public`).
+  - 큐 준비(`maxConcurrent:2`).
+  - 표지 정리(`markerCleared:true`).
+  - 끝 줄은 `agent-rule-action-applied`·`model:gpt-5.4-mini`·`services:["jeju-mcp","agent-gateway"]`였다.
+- 이어 실행한 [걷기 규칙 확인](35-gateway-model-comparison.md#66-aws-적용사용자-단계-아직-안-함)은 `walk-route-offline-runtime`·`placeCount:981`·`routePlaces:48`·`routesWithheld:true`였다. AWS 카탈로그의 경로 장소 수가 작업 환경 사본과 같은 48이다.
+- 모델은 실행하지 않았다(`modelExecuted:false`). 실제 OpenAI가 이 빌드에서 토큰을 남기는지는 아직 모른다.
+- 흐름이 바뀌어 [적용 뒤 확인 SQL](#적용-뒤-확인-sql)의 경계가 이 적용 시각(2026-12-02 03:47:50 UTC 백업 직후)으로 옮겨졌다.
+- 남은 확인이다.
+  - 웹 추천이 쌓인 뒤 지연·토큰 SQL을 다시 실행한다. 2026-12-02 이후 `gpt-5.4-mini` 행의 `input_tokens`가 0보다 크고, `calls_without_usage`가 `failed_model_calls` 수준인지 본다.
+  - 최종 검증까지 간 실행이 생기면 확인 SQL로 이 빌드의 `can_judge:t`·`passed:t`를 본다.
+- 오버투어리즘 진단 흐름의 AWS 적용 기록은 여전히 없다. 적용하지 않았다면 `--replace-flow`는 필요 없다.
+- `productionReady:false`를 유지한다.
+
 ### 확인과 되돌리기
 
 규칙 흐름 상태만 재시작 없이 확인한다. 적용 뒤에는 `apply-agent-call-budget.sh --verify-only`가 저장 흐름 불일치로 실패하므로 이 명령을 쓴다.
@@ -1402,6 +1432,102 @@ SQL
 - CI(`agent-gateway-docker.yml`)가 일회용 Langflow DB(PostgreSQL 17)에서 실행해 다섯 표와 열 수, [1]의 합을 확인한다. CI 실행은 최종 검증 전에 끝나므로 [2]~[4]는 비어 있을 수 있다. 이 작업 환경에는 Docker 데몬이 없어, 그 단계는 명령을 가로채는 가짜 `docker`와 위 DB로만 돌려 보았다.
 
 붙여 줄 것은 [0]부터 [4]까지의 표 전체다. 오류가 나면 `ERROR:`로 시작하는 줄만 붙인다. 원인에 맞는 수정(프롬프트, 서버 조립 등)은 그 표를 본 뒤 정한다(제안).
+
+#### AWS 실행 결과(2026-12-02, 사용자 제공 출력)
+
+2026-12-02 사용자가 AWS SSH에서 `deploy/agent-block-reasons.sql`을 실행하고 붙여 준 출력이다. 작성자의 AWS 실행이 아니다. 위 [규칙 동작 재적용](#2026-12-02-aws-적용-결과사용자-제공-출력) 직전에 실행했다. 범위는 지연·토큰 SQL [1]과 같은 Gateway 실행 241건(2026-11-19 08:39 ~ 2026-11-26 04:11 UTC, 원문을 지운 실행 0)이다. 11-26 이후 Gateway 실행 기록이 없어, 11-27 재적용 뒤 웹 실행은 이 표에 없다.
+
+[1] 결과와 차단 코드:
+
+| KST 날짜 | 모델 | 실행 | 수락 | 차단 | `RECOMMENDATION_BLOCKED` | `VALIDATION_FAILED` | Agent 오류 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 11-19 | gemini-3.8-flash | 10 | 2 | 8 | 0 | 8 | 0 |
+| 11-20 | gemini-3.8-flash | 6 | 0 | 5 | 0 | 5 | 1 |
+| 11-21 | gemini-3.8-flash | 20 | 9 | 9 | 0 | 9 | 2 |
+| 11-22 | gemini-3.8-flash | 9 | 6 | 3 | 0 | 3 | 0 |
+| 11-25 | gemini-3.8-flash | 2 | 2 | 0 | 0 | 0 | 0 |
+| 11-25 | gpt-5.4-mini | 100 | 82 | 15 | 15 | 0 | 3 |
+| 11-26 | gemini-3.8-flash | 94 | 82 | 4 | 0 | 4 | 8 |
+
+`blocked_redacted`·`blocked_other`·`no_final`은 모든 행에서 0이었다.
+
+[2]·[3]의 `gpt-5.4-mini`(11-25) 행:
+
+| 결과 | 실행 | 모델 호출 2회 | 모델 호출 3~7회 | 도구 호출 1회 | 도구 호출 2회 | 도구 호출 3회 이상 | 도구 오류가 난 실행 | 답 모양 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 수락 | 82 | 77 | 5 | 77 | 1 | 4 | 1 | `placeIds_1_to_5` 75, `placeIds_empty` 7 |
+| `RECOMMENDATION_BLOCKED` | 15 | 0 | 15 | 0 | 4 | 11 | 10 | `placeIds_empty` 15 |
+
+[4]는 고른 ID가 있는 GPT 수락 75건이 모두 `placeIds_only`·`all_seen`이었다(`with_excluded_id` 0, `with_requirement` 22). Gemini 수락은 모두 `with_other_keys`·`all_seen`이었다.
+
+Gemini 행([3]):
+- 11-19~11-22 차단 25건(8+5+9+3)은 모두 `not_json_call_limit_notice`(모델 호출 한도 문장)였다.
+- 11-26 차단 4건은 `not_json_call_limit_notice` 2, `not_json` 1, `not_json_mentions_placeIds` 1이다.
+
+읽은 것(관측과 추정을 나눈다):
+
+- **GPT 차단 15건은 모두 모델이 빈 목록 `{"placeIds":[]}`을 낸 경우다(관측).**
+  - 형식이 깨진 답, 지어낸 ID, 제외 ID 때문에 막힌 실행은 없었다.
+  - MCP는 빈 목록에서 확인된 조건 실패가 아닌 후보가 하나라도 있으면 차단하고, 없으면 `impossible`로 조립해 수락한다(`selection()`, 코드 확인). 그래서 15건은 후보 범위에 고를 장소가 있었는데 모델이 고르지 않은 실행이다. 같은 날 수락 가운데 `placeIds_empty` 7건은 후보가 없어 `impossible`이 된 실행이다.
+  - 35 문서의 차단 15건(`CASE-` 번호)과 이 15건이 같은 실행인지는 날짜·모델 행으로만 맞춰 본다.
+- **정상 수락은 대개 검색 한 번으로 끝났고, 차단은 검색을 여러 번 하다 멈췄다(관측).**
+  - 수락 82건 중 77건은 모델 호출 2회·도구 호출 1회였다.
+  - 차단 15건은 모두 모델 호출 3~7회·도구 호출 2회 이상이고, 10건은 도구 오류를 받았다(수락은 82건 중 1건).
+  - 8회 한도에 닿은 실행은 없었다.
+- **원인(추정).**
+  - 모델은 MCP가 거절한 이유를 받지 못한다. 범위 밖 ID 조회(`GATEWAY_PLACE_OUTSIDE_SCOPE`), 요청 필터와 다른 분류·테마·지역(`GATEWAY_FILTER_CONFLICT`), 검색 10건 초과, 인자 형식 오류가 모두 Langflow 도구에서 `GATEWAY_TOOL_FAILED` 한 단어가 된다(`services/langflow/gateway_components.py`, 코드 확인).
+  - 프롬프트가 "맞는 장소를 찾지 못했으면 `{"placeIds":[]}`"를 허락한다(`RULE_PROMPT`, 코드 확인).
+  - 그래서 검색이 한 번 어긋나면 이유를 모른 채 다시 시도하다 빈 목록으로 끝내는 것으로 본다. 어느 거절이 몇 건인지는 기록에 남지 않아 알 수 없다(위 "이 SQL이 알려 주지 않는 것").
+- Gemini 8회 빌드(11-26)의 차단 4건은 형식 문제(한도 문장·JSON 아님)라 GPT와 원인이 다르다. 11-19~11-22의 한도 문장 25건은 [모델 호출 예산 조정](#모델-호출-예산-조정)(11-21) 전후의 4회·8회 빌드 실행이다.
+
+처음 제안한 것은 네 가지다.
+1. MCP 거절 코드(고정 문자열)를 모델이 받는 도구 오류에 넣는다.
+2. 요청에 이미 정해진 분류·테마·지역과 다른 값을 거절하지 않고 요청 값으로 덮어쓴 뒤 경고를 붙인다.
+3. 규칙 동작 프롬프트에 "검색 결과가 있으면 빈 목록을 내지 않는다"를 넣는다.
+4. 세 번째 세트로 모델을 부르는 수집을 해서 차단이 줄었는지 잰다.
+
+사용자가 이 분석을 다시 보내 진행을 요청해(2026-12-02) 아래 [검색 인자 보정](#검색-인자-보정2026-12-02-구현-aws-미적용)을 구현했다. 2를 넓힌 것이다. 1과 3은 흐름의 구성 요소 코드나 프롬프트를 바꿔 모든 빌드의 고정 그래프가 바뀌므로 이번에는 하지 않았다(아래).
+
+#### 검색 인자 보정(2026-12-02, 구현, AWS 미적용)
+
+MCP(`services/jeju-mcp/src/gateway-scopes.mjs`)만 바꾼다. Langflow 흐름·프롬프트·Gateway는 그대로다. 모델은 부르지 않았다.
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| `places.search`의 `maxResults`가 11~50 | 400 `GATEWAY_SEARCH_LIMIT_EXCEEDED`. 모델에는 `GATEWAY_TOOL_FAILED` | 10으로 낮춰 실행하고 경고를 붙인다 |
+| 요청이 정한 `category`·`theme`·`zone`과 다른 값 | 400 `GATEWAY_FILTER_CONFLICT`. 모델에는 `GATEWAY_TOOL_FAILED` | 요청 값으로 바꿔 실행하고 경고를 붙인다 |
+| 모델이 넣은 검색어나(요청이 정하지 않은) 필터 때문에 0건인데, 범위에는 후보가 있음 | 0건만 돌려줌 | 0건과 함께 "검색어·필터를 빼거나 짧은 한 낱말로 다시 찾으라"는 경고를 붙인다 |
+
+- 근거(코드 확인): Langflow 도구의 인자 정의(`SearchArguments`)와 MCP 도구 정의는 `maxResults`를 1~50(기본 10)으로 알려 준다. 그런데 Gateway 범위는 11 이상을 거절했다. 모델이 정의대로 20을 넣으면 이유를 모른 채 실패하는 구조였다.
+- 근거(코드 확인): 검색어는 장소 이름·분류·설명에 글자 그대로 들어 있어야 맞는다(`literalScore`). "가족과 가기 좋은 조용한 실내 체험" 같은 문장은 0건이 된다.
+- 범위는 바뀌지 않는다. 요청 필터·제외 ID·걷기 최소화 경로 제외가 그대로 적용되고 결과는 10건 이하다.
+- 범위 밖 ID 조회(`GATEWAY_PLACE_OUTSIDE_SCOPE`)와 도구 예산 초과는 지금처럼 거절한다.
+- 경고 문장은 고정 문자열이다. 요청이나 카탈로그의 글을 넣지 않는다.
+- 15건 가운데 어느 거절이 몇 건이었는지는 기록에 없어서, 이 수정이 그 가운데 몇 건을 막는지는 모른다(추정).
+- 하지 않은 것과 이유:
+  - 거절 코드 전달은 `services/langflow/gateway_components.py`를 바꿔야 한다. 이 코드는 Gemini 8회·규칙 동작 두 빌드의 흐름 그래프에 들어 있다. 바꾸면 모든 빌드의 고정 그래프가 바뀌어, 지금 저장된 빌드를 알려진 이전 그래프로 남기는 작업이 따라온다(PR #50과 같은 방식).
+  - 프롬프트 보강도 규칙 동작 빌드를 바꾸므로 같다.
+  - 이번 수정 뒤의 차단 사유 SQL을 보고 그래도 필요하면 한 번에 한다(제안).
+- 확인(이 작업 환경, 모델·네트워크 없음):
+  - `services/jeju-mcp/tests/gateway-scopes.test.mjs`에 보정과 경고 시험을 더했다.
+  - MCP 시험 277개가 통과했다.
+  - 모델 없는 서버 계층 보안 사례(`run-security-cases.mjs`)는 검사 135개가 통과했다. SEC-005의 다른 구역 검색은 400 대신 원래 구역의 200과 경고가 됐고, 범위 밖 장소는 여전히 0이다. 보고서 `reports/agent-security-server-layer-20261123.json`을 다시 만들었다([22 문서 6.1절](22-jailbreak-and-prompt-injection-defense.md#61-모델-없이-서버-계층만-실행한-기록-2026-11-23)).
+  - Python 시험은 357개 통과, 1개 실패였다. 실패한 `test_export_catalog`는 이 변경 전에도 이 작업 환경에서 실패한다.
+
+**AWS 적용.** 병합한 뒤 웹에서 새 추천을 보내지 않는 때 AWS SSH에서 **한 줄씩** 실행한다. MCP 이미지만 바꾸므로 흐름을 바꾸지 않는 `apply-agent-queue.sh`를 쓴다. 그래서 [적용 뒤 확인 SQL](#적용-뒤-확인-sql)의 경계는 옮겨지지 않는다.
+
+```bash
+cd ~/oreumit-agent && git diff --quiet && git diff --cached --quiet && git fetch origin refs/heads/main:refs/remotes/origin/main && git merge --ff-only origin/main
+```
+
+```bash
+cd ~/oreumit-agent && sudo env COMPOSE_PROJECT_NAME=oreumit-bootstrap bash deploy/apply-agent-queue.sh
+```
+
+- 끝 줄이 `agent-queue-applied`이면 된다.
+- 효과는 웹 실행이 쌓인 뒤 차단 사유 SQL [1]·[2]로 본다. 적용한 날 이후 `gpt-5.4-mini` 행의 `RECOMMENDATION_BLOCKED` 비율과 `runs_with_tool_error`가 줄었는지 본다.
+- 모델을 부르는 세 번째 세트 수집은 요금이 들어 사용자가 정한다. 같은 96문항(두 번째 세트)으로 고친 효과를 재지 않는다.
+- `productionReady:false`를 유지한다.
 
 ### 제한 부하 검사(승인 뒤에만)
 
