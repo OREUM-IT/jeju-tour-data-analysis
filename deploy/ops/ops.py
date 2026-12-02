@@ -111,13 +111,33 @@ def ask(prompt: str, default: str = "", secret: bool = False) -> str:
     return v or default
 
 
+# 칸이 밀려 들어가는 실수(리전 칸에 버킷 이름 등)를 막는 모양 검사 — 2026-12-01 실제로 있었다
+FORMATS = {
+    "OPS_AWS_REGION": (re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$"), "예: ap-northeast-2"),
+    "OPS_S3_BUCKET": (re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"), "예: oreumit-backup-123456789012-ap-northeast-2 (「S3 버킷 이름:」 뒤 값만)"),
+    "OPS_SNS_TOPIC_ARN": (re.compile(r"^arn:aws:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]{1,256}$"), "예: arn:aws:sns:ap-northeast-2:123456789012:oreumit-ops-alerts"),
+    "OPS_AWS_ACCESS_KEY_ID": (re.compile(r"^(AKIA|ASIA)[A-Z0-9]{16}$"), "AKIA 로 시작하는 20자"),
+}
+
+
+def ask_valid(key: str, prompt: str, default: str = "") -> str:
+    pat, hint = FORMATS[key]
+    for _ in range(5):
+        v = ask(prompt, default)
+        if not v or pat.match(v):
+            return v
+        sys.stderr.write(f"  형식이 맞지 않습니다 — {hint}. 다시 넣어 주세요.\n")
+    raise SystemExit(f"{prompt}: 형식이 맞지 않아 멈춥니다 ({hint})")
+
+
 def cmd_configure(args) -> int:
     env = read_env()
-    print("AWS CloudShell 에서 deploy/ops/aws-setup.sh 가 출력한 값을 넣습니다. 빈칸으로 Enter 하면 [기존 값]을 유지합니다.")
-    env["OPS_AWS_REGION"] = ask("AWS 리전", env.get("OPS_AWS_REGION", "ap-northeast-2"))
-    env["OPS_S3_BUCKET"] = ask("S3 버킷 이름", env.get("OPS_S3_BUCKET", ""))
-    env["OPS_SNS_TOPIC_ARN"] = ask("SNS 주제 ARN", env.get("OPS_SNS_TOPIC_ARN", ""))
-    env["OPS_AWS_ACCESS_KEY_ID"] = ask("Access key ID", env.get("OPS_AWS_ACCESS_KEY_ID", ""))
+    print("AWS CloudShell 에서 deploy/ops/aws-setup.sh 가 출력한 값을 넣습니다. 각 줄의 콜론(:) 뒤 값만. 빈칸으로 Enter 하면 [기존 값]을 유지합니다.")
+    keep = lambda k, d="": env.get(k, d) if FORMATS[k][0].match(env.get(k, d) or "") else ""  # noqa: E731  (잘못 들어간 기존 값은 기본값으로 내놓지 않음)
+    env["OPS_AWS_REGION"] = ask_valid("OPS_AWS_REGION", "AWS 리전", keep("OPS_AWS_REGION", "ap-northeast-2") or "ap-northeast-2")
+    env["OPS_S3_BUCKET"] = ask_valid("OPS_S3_BUCKET", "S3 버킷 이름", keep("OPS_S3_BUCKET"))
+    env["OPS_SNS_TOPIC_ARN"] = ask_valid("OPS_SNS_TOPIC_ARN", "SNS 주제 ARN", keep("OPS_SNS_TOPIC_ARN"))
+    env["OPS_AWS_ACCESS_KEY_ID"] = ask_valid("OPS_AWS_ACCESS_KEY_ID", "Access key ID", keep("OPS_AWS_ACCESS_KEY_ID"))
     sec = ask("Secret access key (붙여 넣은 줄은 지워집니다)", "", secret=True)
     if sec:
         env["OPS_AWS_SECRET_ACCESS_KEY"] = sec
@@ -468,7 +488,12 @@ def cmd_keygen(args) -> int:
         if r.returncode != 0 or not sec_path.exists():
             raise SystemExit("개인 키 내보내기 실패: " + r.stderr[-300:])
         key = f"keys/oreumit-backup-{fpr[-16:]}.asc"
-        up = client.put_object(bucket, key, str(sec_path), "application/pgp-keys")
+        try:
+            up = client.put_object(bucket, key, str(sec_path), "application/pgp-keys")
+        except awssig.AwsError as e:
+            hint = ("버킷 이름·리전이 맞는지 확인하세요 (sudo python3 deploy/ops/ops.py configure)" if e.status in (0, 301, 404) or e.detail in ("PermanentRedirect", "NoSuchBucket")
+                    else "Access key · Secret 이 맞는지 확인하세요" if e.status == 403 else "")
+            raise SystemExit(f"S3 업로드 실패 ({e}). {hint} — 서버에는 아무것도 저장하지 않았습니다") from None
     write_private(PUBLIC_KEY, pub)
     log(kind="keygen", fingerprint=fpr, publicKey=str(PUBLIC_KEY), privateKeyS3=f"s3://{bucket}/{key}", uploadStatus=up["status"],
         note="개인 키는 암호로 잠긴 채 S3 에만 있습니다. 서버에는 공개 키만 남았습니다")

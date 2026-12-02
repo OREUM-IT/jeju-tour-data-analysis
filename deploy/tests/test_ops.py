@@ -103,6 +103,55 @@ class Calls(unittest.TestCase):
 T0 = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc).timestamp() - 9 * 3600  # 08:00 KST
 
 
+class Config(unittest.TestCase):
+    """configure — 칸이 밀린 입력(리전 칸에 버킷 이름) 거절, SNS 는 주제 ARN 의 리전으로"""
+    def setUp(self):
+        reset()
+
+    def run_configure(self, lines):
+        import io
+        old = sys.stdin
+        sys.stdin = io.StringIO("\n".join(lines) + "\n")
+        try:
+            return ops.cmd_configure(None)
+        finally:
+            sys.stdin = old
+
+    def test_shifted_input_is_rejected_then_saved(self):
+        lines = ["oreumit-backup-616040526484-ap-northeast-2", "ap-northeast-2",      # 리전 칸에 버킷 → 다시 물음
+                 "oreumit-backup-616040526484-ap-northeast-2", "S3 버킷 이름: x", "oreumit-backup-616040526484-ap-northeast-2",
+                 "arn:aws:sns:us-east-1:616040526484:oreumit-ops-alerts", "AKIAABCDEFGHIJKLMNOP", "s" * 40, "", "", ""]
+        self.assertEqual(self.run_configure(lines), 0)
+        env = ops.read_env()
+        self.assertEqual(env["OPS_AWS_REGION"], "ap-northeast-2")
+        self.assertEqual(env["OPS_S3_BUCKET"], "oreumit-backup-616040526484-ap-northeast-2")
+        # 잘못 저장돼 있던 값은 기본값으로 내놓지 않는다
+        ops.write_private(ops.ENV_FILE, "OPS_AWS_REGION=oreumit-backup-x\n")
+        self.run_configure(["", "b-ok-bucket", "arn:aws:sns:ap-northeast-2:616040526484:t", "AKIAABCDEFGHIJKLMNOP", "s" * 40, "", "", ""])
+        self.assertEqual(ops.read_env()["OPS_AWS_REGION"], "ap-northeast-2")
+
+    def test_sns_uses_topic_region(self):
+        import awssig as a
+        seen = {}
+        orig = a.sign
+        def spy(method, host, path, query, headers, payload_hash, region, service, *rest, **kw):
+            seen["host"], seen["region"] = host, region
+            return orig(method, host, path, query, headers, payload_hash, region, service, *rest, **kw)
+        a.sign = spy
+        try:
+            ops.aws_client(dict(ENV, OPS_AWS_REGION="ap-northeast-2")).sns_publish("arn:aws:sns:us-east-1:616040526484:oreumit-ops-alerts", "s", "m")
+        finally:
+            a.sign = orig
+        self.assertEqual(seen, {"host": "sns.us-east-1.amazonaws.com", "region": "us-east-1"})
+
+    def test_unreachable_bucket_is_a_clear_error(self):
+        bad = dict(ENV, OPS_TEST_S3_ENDPOINT="http://no-such-host.invalid")
+        f = TMP / "x.bin"
+        f.write_bytes(b"x")
+        with self.assertRaisesRegex(awssig.AwsError, "연결 실패"):
+            ops.aws_client(bad).put_object("b", "k", str(f))
+
+
 def facts(**over):
     base = {"containers": [{"name": "w-radar", "project": "oreumit-weather", "service": "weather-radar", "status": "running", "health": "healthy", "restarts": 0},
                            {"name": "gw", "project": "oreumit-bootstrap", "service": "agent-gateway", "status": "running", "health": "healthy", "restarts": 0}],
